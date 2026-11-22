@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never drawn. New `exclude_tag_ids` parameter on `GET /recipes/recommendations`
 - **Tag cards on the home page show an illustration.** Every tag currently in use has
   one; a tag added later falls back to a plain tinted panel
+- **Recommendations refresh instantly.** The next batch, with its images, is prepared in
+  the background and swapped in on refresh; changing a filter discards it. New
+  `exclude_ids` parameter on `GET /recipes/recommendations`
+- **Endless recommendation feed on phones.** Scrolling appends new recipes; two pages
+  are always prepared with their images, so the feed does not show loading while
+  scrolling. Lock buttons stay on desktop only. New `count` parameter (1-24) on
+  `GET /recipes/recommendations`
+- **Navbar and recipe filters stay reachable while scrolling.** The navbar slides away
+  when scrolling down and returns on any upward scroll; the filter bar follows it and
+  opens as an overlay
+- **The home page and tag lists load in milliseconds** instead of about five seconds.
+  Tag usage counts are counted inside the database and reused for ten minutes
 
 ### Changed
 - **BREAKING**: removed the recipe image storage system - the `/api/v1/images`
@@ -26,7 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Home page tag images are no longer broken.** Every tag card pointed at
   `via.placeholder.com`, a service that no longer resolves
 
+### Security
+- Updated frontend dependencies to close all open Dependabot advisories (axios, vite,
+  vitest, undici, follow-redirects, js-yaml, postcss-selector-parser, brace-expansion,
+  glob, minimatch); `npm audit` reports no vulnerabilities
+
 ### Technical Details
+- Recommendations are faster to compute: the API reuses one database connection pool
+  instead of opening one per request, picks recipes from a random draw over the whole
+  collection (sampling a source exactly only when the draw falls short) instead of one
+  `$facet` over every recipe, keeps the list of sources for ten minutes, and returns
+  card fields only
 - Tag images are matched to a tag by its normalized name and ship as WebP, which holds
   the set to a third of the size the original JPEGs would have added. Images for the
   tags renamed by the tag cleanup were re-homed onto the new names
