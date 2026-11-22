@@ -1,9 +1,21 @@
 <template>
-  <div class="recommendation-filters">
+  <!-- Sticky below the header and sliding with it, so filters stay reachable anywhere -->
+  <div
+    class="recommendation-filters sticky z-30 transition-[top] duration-300 ease-in-out"
+    :style="{ top: headerHidden ? '0px' : `${HEADER_HEIGHT}px` }"
+  >
+    <!-- Backdrop: tapping outside the open panel closes it -->
+    <div
+      v-if="showFilters"
+      class="fixed inset-0 bg-black/30 -z-10"
+      aria-hidden="true"
+      @click="showFilters = false"
+    ></div>
+
     <!-- Filter Toggle Button -->
     <button
       @click="showFilters = !showFilters"
-      class="w-full mb-4 flex items-center justify-between bg-light dark:bg-secondary hover:bg-secondary-light dark:hover:bg-primary px-4 py-3 transition-colors text-dark dark:text-light cursor-pointer"
+      class="w-full flex items-center justify-between bg-light dark:bg-secondary hover:bg-secondary-light dark:hover:bg-primary px-4 py-3 transition-colors text-dark dark:text-light cursor-pointer"
       :class="{ 'bg-gold-light/20 dark:bg-gold/20 border-2 border': activeFiltersCount > 0 }"
     >
       <div class="flex items-center gap-2">
@@ -35,7 +47,10 @@
     </button>
 
     <!-- Filter Panel -->
-    <div v-show="showFilters" class="bg-white dark:bg-secondary border border p-4 space-y-6">
+    <div
+      v-show="showFilters"
+      class="absolute left-0 right-0 top-full max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain shadow-lg bg-white dark:bg-secondary border border p-4 space-y-6"
+    >
       <!-- Quality Filter -->
       <div class="filter-section">
         <label class="block text-base font-medium text-dark dark:text-light mb-3">
@@ -277,8 +292,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { tagService } from '@/services/tagService'
+import { HEADER_HEIGHT, useHeaderVisibility } from '@/composables/useHeaderVisibility'
 import { recipeService } from '@/services/recipeService'
 import type { RecommendationFilters } from '@/types/recommendations'
 
@@ -287,6 +303,14 @@ const emit = defineEmits<{
 }>()
 
 const showFilters = ref(false)
+
+const { hidden: headerHidden, pin: pinHeader, unpin: unpinHeader } = useHeaderVisibility()
+
+// The open panel hangs below the header; keep the header in place while it is open
+watch(showFilters, (open) => (open ? pinHeader() : unpinHeader()))
+onUnmounted(() => {
+  if (showFilters.value) unpinHeader()
+})
 const availableTags = ref<Array<{ id: string; name: string }>>([])
 const availableSources = ref<string[]>([])
 const searchTags = ref('')
