@@ -214,13 +214,14 @@ onUnmounted(() => {
     </div>
 
     <!-- Filter Component -->
-    <RecommendationFilters class="mb-8" @filters-changed="onFiltersChanged" />
+    <!-- Edge to edge on phones: cancel the page padding so the sticky bar spans the screen -->
+    <RecommendationFilters class="mb-8 -mx-4 md:mx-0" @filters-changed="onFiltersChanged" />
 
     <div v-if="!isMobile" class="text-center mb-8">
       <button
         @click="fetchRecommendations"
         :disabled="loading || lockedRecipeIds.size >= RECOMMENDATION_SIZE"
-        class="bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover text-white font-montserrat font-medium py-3 px-6 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+        class="bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover text-white font-montserrat font-medium py-3 px-6 transition-colors duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {{ loading ? 'Lädt...' : 'Neue Empfehlungen holen' }}
       </button>
