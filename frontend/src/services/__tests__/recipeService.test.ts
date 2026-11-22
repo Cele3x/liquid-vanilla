@@ -36,6 +36,21 @@ describe('recipeService', () => {
   })
 
   describe('getRecommendations', () => {
+    it('should send excluded ids and the abort signal', async () => {
+      vi.mocked(api.get).mockResolvedValue({ data: { recommendations: [] } })
+      const controller = new AbortController()
+
+      await recipeService.getRecommendations([], undefined, {
+        excludeIds: ['a', 'b'],
+        signal: controller.signal
+      })
+
+      expect(api.get).toHaveBeenCalledWith('/recipes/recommendations', {
+        params: { exclude_ids: 'a,b' },
+        signal: controller.signal
+      })
+    })
+
     it('should call API with correct tag parameters', async () => {
       const mockResponse = {
         data: {

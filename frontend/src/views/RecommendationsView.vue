@@ -1,32 +1,101 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, onUnmounted } from 'vue'
-import { recipeService } from '@/services/recipeService'
 import placeholderImageDark from '@/assets/recipe-dark.png'
 import RecommendationFilters from '@/components/RecommendationFilters.vue'
 // Aliased: the component above already holds the RecommendationFilters name here
 import type { RecommendationFilters as Filters } from '@/types/recommendations'
-import { normalizeRating } from '@/utils/rating'
 import { useTagStore } from '@/stores/tagStore'
+import {
+  RECOMMENDATION_SIZE,
+  cardImageUrl,
+  useRecommendationQueue
+} from '@/composables/useRecommendationQueue'
+import { useRecommendationFeed } from '@/composables/useRecommendationFeed'
+
+// Below Tailwind's md breakpoint the page is an endless feed without locks; above it,
+// a grid of 8 whose unlocked cards are replaced on demand.
+const MOBILE_QUERY = '(max-width: 767px)'
+
+// Start loading the next page this far before the end of the feed comes into view
+const FEED_PRELOAD_MARGIN = '0px 0px 150% 0px'
 
 const tagStore = useTagStore()
 
 // Recipes carry tag ids; resolve them to the handful of names a card can show.
 const cardTags = computed(() => (tagIds: string[]) => tagStore.cardTags(tagIds))
 
-interface Recipe {
-  id: string
-  title: string
-  rating: number | null
-  sourceRatingVotes: number | null
-  previewImageUrlTemplate: string | null
-  sourceUrl: string
-  tagIds: string[]
+const mediaQuery = window.matchMedia(MOBILE_QUERY)
+const isMobile = ref(mediaQuery.matches)
+
+const queue = useRecommendationQueue()
+const feed = useRecommendationFeed()
+const { lockedRecipeIds, toggleLock, isLocked } = queue
+
+let currentFilters: Filters | null = null
+
+const shownRecipes = computed(() =>
+  isMobile.value ? feed.items.value : queue.recommendations.value
+)
+const loading = computed(() => (isMobile.value ? feed.loadingMore.value : queue.loading.value))
+
+const loadingPlaceholders = computed(() => {
+  if (!loading.value) return 0
+  // The feed waits for a whole page; the grid only for its unlocked slots
+  if (isMobile.value) return RECOMMENDATION_SIZE
+  return Math.max(0, RECOMMENDATION_SIZE - queue.recommendations.value.length)
+})
+
+// End-of-feed sentinel: while it is near the viewport, keep appending pages
+const sentinel = ref<HTMLElement | null>(null)
+let sentinelNear = false
+let pumping = false
+let observer: IntersectionObserver | null = null
+
+const pumpFeed = async () => {
+  if (pumping) return
+  pumping = true
+  try {
+    while (sentinelNear && isMobile.value && !feed.exhausted.value) {
+      const before = feed.items.value.length
+      await feed.loadMore()
+      // Nothing arrived (request failed): stop rather than spin; scrolling retries
+      if (feed.items.value.length === before) break
+    }
+  } finally {
+    pumping = false
+  }
 }
 
-const recommendations = ref<Recipe[]>([])
-const loading = ref(false)
-const lockedRecipeIds = ref<Set<string>>(new Set())
-const currentFilters = ref<Filters | null>(null)
+const loadRecommendations = async () => {
+  if (!currentFilters) return
+  if (isMobile.value) {
+    await feed.setFilters(currentFilters)
+    pumpFeed()
+  } else {
+    await queue.setFilters(currentFilters)
+  }
+}
+
+const onFiltersChanged = (filters: Filters) => {
+  currentFilters = filters
+  // New filters start a new list, which begins at the top
+  window.scrollTo({ top: 0 })
+  loadRecommendations()
+}
+
+const fetchRecommendations = async () => {
+  if (isMobile.value) {
+    await feed.reset()
+    pumpFeed()
+  } else {
+    await queue.refresh()
+  }
+}
+
+const onBreakpointChange = (event: MediaQueryListEvent) => {
+  isMobile.value = event.matches
+  loadRecommendations()
+}
 
 // Pull-to-refresh variables
 const pullToRefresh = ref(false)
@@ -36,61 +105,9 @@ const pullDistance = ref(0)
 const isPulling = ref(false)
 const refreshThreshold = 80
 
-const fetchRecommendations = async () => {
-  loading.value = true
-
-  // Immediately filter out unlocked recipes to show loading placeholders
-  const lockedRecipes = recommendations.value.filter((recipe) =>
-    lockedRecipeIds.value.has(recipe.id)
-  )
-  recommendations.value = lockedRecipes
-
-  try {
-    const lockedIds = Array.from(lockedRecipeIds.value)
-    const response = await recipeService.getRecommendations(
-      lockedIds,
-      currentFilters.value ?? undefined
-    )
-    recommendations.value = response.recommendations.map((recipe: Recipe) => ({
-      ...recipe,
-      rating: normalizeRating(recipe.rating)
-    }))
-  } catch (error) {
-    console.error('Error fetching recommendations:', error)
-    // On error, restore locked recipes at least
-    recommendations.value = lockedRecipes
-  } finally {
-    loading.value = false
-  }
-}
-
-const onFiltersChanged = (filters: Filters) => {
-  currentFilters.value = filters
-  // Auto-trigger recommendations load when filters change
-  fetchRecommendations()
-}
-
-const toggleLock = (recipeId: string) => {
-  if (lockedRecipeIds.value.has(recipeId)) {
-    lockedRecipeIds.value.delete(recipeId)
-  } else {
-    lockedRecipeIds.value.add(recipeId)
-  }
-}
-
-const isLocked = (recipeId: string) => {
-  return lockedRecipeIds.value.has(recipeId)
-}
-
-const loadingPlaceholders = computed(() => {
-  if (!loading.value) return 0
-  // Show loading placeholders for the missing slots (up to 8 total)
-  return Math.max(0, 8 - recommendations.value.length)
-})
-
 // Pull-to-refresh functionality
 const handleTouchStart = (event: TouchEvent) => {
-  if (window.scrollY > 0 || loading.value) return
+  if (!isMobile.value || window.scrollY > 0 || loading.value) return
   startY.value = event.touches[0].clientY
   isPulling.value = true
 }
@@ -127,22 +144,34 @@ const handleTouchEnd = () => {
   currentY.value = 0
 }
 
-// Add event listeners for mobile devices only
 onMounted(() => {
   tagStore.fetchTags()
 
-  const isMobile = window.matchMedia('(max-width: 768px)').matches
-  if (isMobile) {
-    document.addEventListener('touchstart', handleTouchStart, { passive: false })
-    document.addEventListener('touchmove', handleTouchMove, { passive: false })
-    document.addEventListener('touchend', handleTouchEnd)
+  mediaQuery.addEventListener('change', onBreakpointChange)
+
+  // Touch handlers check the breakpoint themselves, so rotating a tablet just works
+  document.addEventListener('touchstart', handleTouchStart, { passive: false })
+  document.addEventListener('touchmove', handleTouchMove, { passive: false })
+  document.addEventListener('touchend', handleTouchEnd)
+
+  if (sentinel.value && 'IntersectionObserver' in window) {
+    observer = new IntersectionObserver(
+      ([entry]) => {
+        sentinelNear = entry.isIntersecting
+        if (sentinelNear) pumpFeed()
+      },
+      { rootMargin: FEED_PRELOAD_MARGIN }
+    )
+    observer.observe(sentinel.value)
   }
 })
 
 onUnmounted(() => {
+  mediaQuery.removeEventListener('change', onBreakpointChange)
   document.removeEventListener('touchstart', handleTouchStart)
   document.removeEventListener('touchmove', handleTouchMove)
   document.removeEventListener('touchend', handleTouchEnd)
+  observer?.disconnect()
 })
 
 // Initial load will be triggered by RecommendationFilters component
@@ -185,14 +214,12 @@ onUnmounted(() => {
     </div>
 
     <!-- Filter Component -->
-    <div class="mb-8">
-      <RecommendationFilters @filters-changed="onFiltersChanged" />
-    </div>
+    <RecommendationFilters class="mb-8" @filters-changed="onFiltersChanged" />
 
-    <div class="text-center mb-8 hidden md:block">
+    <div v-if="!isMobile" class="text-center mb-8">
       <button
         @click="fetchRecommendations"
-        :disabled="loading || lockedRecipeIds.size >= 8"
+        :disabled="loading || lockedRecipeIds.size >= RECOMMENDATION_SIZE"
         class="bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover text-white font-montserrat font-medium py-3 px-6 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {{ loading ? 'Lädt...' : 'Neue Empfehlungen holen' }}
@@ -200,18 +227,21 @@ onUnmounted(() => {
     </div>
 
     <div
-      v-if="recommendations.length || loadingPlaceholders > 0"
+      v-if="shownRecipes.length || loadingPlaceholders > 0"
       class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
     >
       <!-- Regular Recipe Cards -->
       <div
-        v-for="recipe in recommendations"
+        v-for="recipe in shownRecipes"
         :key="recipe.id"
         class="relative overflow-hidden shadow-lg transition-all duration-300 ease-in-out hover:shadow-2xl"
-        :class="{ 'ring-2 ring-gold-light dark:ring-gold ring-opacity-60': isLocked(recipe.id) }"
+        :class="{
+          'ring-2 ring-gold-light dark:ring-gold ring-opacity-60': !isMobile && isLocked(recipe.id)
+        }"
       >
         <!-- Lock/Unlock Button -->
         <button
+          v-if="!isMobile"
           @click="toggleLock(recipe.id)"
           class="absolute top-3 right-3 z-10 p-3 rounded-full transition-all duration-200 hover:scale-110 cursor-pointer"
           :class="
@@ -254,11 +284,9 @@ onUnmounted(() => {
           <!-- Recipe Image -->
           <div class="relative overflow-hidden h-48 w-full">
             <img
-              :src="
-                recipe.previewImageUrlTemplate?.replace('<format>', 'crop-360x240') ||
-                placeholderImageDark
-              "
+              :src="cardImageUrl(recipe) || placeholderImageDark"
               :alt="recipe.title"
+              loading="lazy"
               class="recipe-image object-cover w-full h-full transition-transform duration-300 ease-in-out"
             />
           </div>
@@ -354,8 +382,18 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- End of the feed: nearing it appends the next page -->
+    <div ref="sentinel" class="h-px" aria-hidden="true"></div>
+
+    <p
+      v-if="isMobile && feed.exhausted.value && shownRecipes.length"
+      class="text-center mt-8 text-dark dark:text-light"
+    >
+      Keine weiteren Empfehlungen für diese Filter.
+    </p>
+
     <div
-      v-if="!loading && !recommendations.length && loadingPlaceholders === 0"
+      v-if="!loading && !shownRecipes.length && loadingPlaceholders === 0"
       class="text-center mt-8"
     >
       <p class="text-dark dark:text-light text-lg">
