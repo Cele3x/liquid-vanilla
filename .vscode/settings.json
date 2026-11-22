@@ -1,7 +1,7 @@
 {
     // VSCode settings.json for Python testing configuration
     "python.testing.pytestArgs": [
-        "backend"
+        "backend/tests"
     ],
     "python.testing.unittestEnabled": false,
     "python.testing.pytestEnabled": true,

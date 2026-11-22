@@ -16,10 +16,23 @@
             ],
             "cwd": "${workspaceFolder}/backend/src",
             "console": "integratedTerminal",
+            "env": {},
+            "justMyCode": true,
+            // "pythonPath": "/home/jonathan/.virtualenvs/liquid-vanilla/bin/python"
+        },
+        {
+            "name": "Backend: Run Tests",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pytest",
+            "args": [
+                "${workspaceFolder}/backend/tests"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
             "env": {
-                "PYTHONPATH": "${workspaceFolder}/backend/src;${workspaceFolder}/backend/"
+                "ENV_FILES": "${workspaceFolder}/.env.test"
             },
-            "envFile": "${workspaceFolder}/.env",
             "justMyCode": true
         },
         {
