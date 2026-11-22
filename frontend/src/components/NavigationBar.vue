@@ -27,7 +27,7 @@ const toggleSearch = () => {
         </RouterLink>
 
         <!-- Navigation Links and Search Bar Container -->
-        <div class="flex-grow mx-8 relative">
+        <div class="flex-grow min-w-0 mx-3 sm:mx-8 relative">
           <!-- Navigation Links -->
           <div
             class="transition-all duration-300 ease-in-out flex space-x-6 h-9 items-center"
@@ -56,7 +56,7 @@ const toggleSearch = () => {
         </div>
 
         <!-- Right side items -->
-        <div class="flex items-center space-x-4">
+        <div class="flex items-center space-x-2 sm:space-x-4">
           <!-- Search Button -->
           <button
             @click="toggleSearch"
@@ -123,7 +123,7 @@ const toggleSearch = () => {
 
           <!-- Notification Bell -->
           <button
-            class="p-1 text-accent-light dark:text-accent hover:text-dark dark:hover:text-light focus:outline-none h-9 w-9 flex items-center justify-center cursor-pointer"
+            class="p-1 text-accent-light dark:text-accent hover:text-dark dark:hover:text-light focus:outline-none h-9 w-9 hidden sm:flex items-center justify-center cursor-pointer"
           >
             <span class="sr-only">Benachrichtigungen anzeigen</span>
             <svg
@@ -144,7 +144,8 @@ const toggleSearch = () => {
           </button>
 
           <!-- User Avatar -->
-          <div class="relative">
+          <!-- Placeholders without function yet: hidden on phones, where space is short -->
+          <div class="relative hidden sm:block">
             <button
               type="button"
               class="bg-secondary-light dark:bg-secondary rounded-full flex text-sm focus:outline-none h-9 w-9 cursor-pointer"

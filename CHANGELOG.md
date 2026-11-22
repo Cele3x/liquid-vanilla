@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recipe list, detail, create and recommendation request paths
 
 ### Fixed
+- **The navbar fits on phones.** Its search and dark-mode buttons sat outside the
+  screen and made every page scroll sideways; the not yet functional notification and
+  user menu buttons are hidden on small screens
 - **Home page tag images are no longer broken.** Every tag card pointed at
   `via.placeholder.com`, a service that no longer resolves
 
