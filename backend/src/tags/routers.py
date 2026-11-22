@@ -1,4 +1,7 @@
-from typing import Any, Dict, List
+import asyncio
+import time
+from typing import Any, Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorClient
 from ..database import get_db
@@ -11,6 +14,71 @@ router = APIRouter(
 )
 collection = "tags"
 
+# How long tag usage counts are served before they are recounted. Counting walks every
+# recipe and takes about a second on the full collection, while the counts only move
+# when recipes are scraped. Expired counts are still served while a recount runs in
+# the background, so only the very first request after a start waits for one.
+USAGE_COUNTS_CACHE_SECONDS = 600
+
+_usage_cache: Dict[str, Any] = {"counts": None, "expires": 0.0, "refresh": None}
+
+
+def clear_usage_counts_cache() -> None:
+    """
+    Forget the stored tag usage counts so the next request counts again.
+    """
+    _usage_cache["counts"] = None
+    _usage_cache["expires"] = 0.0
+    _usage_cache["refresh"] = None
+
+
+async def count_tag_usage(db: AsyncIOMotorClient) -> Dict[str, int]:
+    """
+    Count how many recipes carry each tag, inside the database.
+
+    :param db: Database connection
+    :returns: Mapping of tag id (as string) to the number of recipes using it
+    """
+    pipeline = [
+        {"$project": {"tags": 1, "_id": 0}},
+        {"$unwind": "$tags"},
+        {"$group": {"_id": "$tags", "count": {"$sum": 1}}},
+    ]
+    rows = await db["recipes"].aggregate(pipeline).to_list(None)
+    return {str(row["_id"]): row["count"] for row in rows}
+
+
+async def _refresh_usage_counts(db: AsyncIOMotorClient) -> None:
+    """
+    Recount tag usage and store the result; a failure keeps the previous counts.
+
+    :param db: Database connection
+    """
+    try:
+        _usage_cache["counts"] = await count_tag_usage(db)
+        _usage_cache["expires"] = time.monotonic() + USAGE_COUNTS_CACHE_SECONDS
+    except Exception as e:
+        print(f"Recounting tag usage failed, keeping previous counts: {e}")
+    finally:
+        _usage_cache["refresh"] = None
+
+
+async def get_tag_usage_counts(db: AsyncIOMotorClient) -> Dict[str, int]:
+    """
+    Return tag usage counts, counting only when none are stored yet.
+
+    :param db: Database connection
+    :returns: Mapping of tag id (as string) to the number of recipes using it
+    """
+    counts: Optional[Dict[str, int]] = _usage_cache["counts"]
+    if counts is None:
+        counts = await count_tag_usage(db)
+        _usage_cache["counts"] = counts
+        _usage_cache["expires"] = time.monotonic() + USAGE_COUNTS_CACHE_SECONDS
+    elif time.monotonic() >= _usage_cache["expires"] and _usage_cache["refresh"] is None:
+        _usage_cache["refresh"] = asyncio.create_task(_refresh_usage_counts(db))
+    return counts
+
 @router.get("/", status_code=status.HTTP_200_OK)
 async def get_tags(db: AsyncIOMotorClient = Depends(get_db)) -> List[Dict[str, Any]]:
     """
@@ -20,21 +88,11 @@ async def get_tags(db: AsyncIOMotorClient = Depends(get_db)) -> List[Dict[str, A
     @return: List of tags ordered by logical groups with calculated usage counts
     """
     tags = await db[collection].find().to_list(None)
-    
-    # Calculate real usage counts by counting recipes that use each tag
-    recipes_collection = db["recipes"]
-    
-    # Get all recipes and count tag usage
-    recipes = await recipes_collection.find({}, {"tags": 1}).to_list(None)
-    tag_usage_count = {}
-    
-    for recipe in recipes:
-        tag_ids = recipe.get("tags", [])
-        if tag_ids:
-            for tag_id in tag_ids:
-                tag_id_str = str(tag_id)
-                tag_usage_count[tag_id_str] = tag_usage_count.get(tag_id_str, 0) + 1
-    
+
+    # The counts stored on the tag documents are not kept up to date, so they are
+    # counted from the recipes instead
+    tag_usage_count = await get_tag_usage_counts(db)
+
     # Update tags with real usage counts
     for tag in tags:
         tag_id_str = str(tag.get("_id"))

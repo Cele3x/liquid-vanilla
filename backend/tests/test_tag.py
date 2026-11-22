@@ -53,3 +53,26 @@ class TestTag:
         response = self.create_tag(client, valid_tag)
         assert response.status_code == 201
         assert ObjectId.is_valid(response.json())
+
+
+def test_tags_carry_usage_counts_from_the_recipes(client, raw_db):
+    """Usage counts are counted from the recipes, not read from the stale stored field."""
+    from bson import ObjectId
+
+    used, unused = ObjectId(), ObjectId()
+    raw_db["tags"].insert_many([
+        {"_id": used, "name": "Used", "usageCount": 999},
+        {"_id": unused, "name": "Unused", "usageCount": 5},
+    ])
+    raw_db["recipes"].insert_many([
+        {"title": "A", "tags": [used]},
+        {"title": "B", "tags": [used]},
+        {"title": "C", "tags": []},
+        {"title": "D"},
+    ])
+
+    response = client.get(TAG_URL)
+    assert response.status_code == 200
+
+    counts = {tag["name"]: tag["usage_count"] for tag in response.json()}
+    assert counts == {"Used": 2, "Unused": 0}
