@@ -17,6 +17,7 @@ class Settings:
         "http://localhost",
         "http://localhost:8000",
         "http://localhost:5173",
+        "http://127.0.0.1:5173",
         "http://localhost:5174",
         "http://localhost:5175",
         "http://192.168.178.78",
@@ -28,9 +29,14 @@ class Settings:
     MONGO_USER: str = urllib.parse.quote_plus(os.getenv("MONGO_USER", ""))
     MONGO_PASSWORD: str = urllib.parse.quote_plus(os.getenv("MONGO_PASSWORD", ""))
     MONGO_DATABASE: str = os.getenv("MONGO_DATABASE", "RecipeDB")
+    # Database the user is defined in; without it MongoDB looks the user up in
+    # MONGO_DATABASE, which fails for users created in "admin".
+    MONGO_AUTH_SOURCE: str = os.getenv("MONGO_AUTH_SOURCE", "")
     # Construct MongoDB URL with or without authentication
     if MONGO_USER and MONGO_PASSWORD:
         MONGO_URL = f"mongodb://{MONGO_USER}:{MONGO_PASSWORD}@{MONGO_HOST}:{MONGO_PORT}/{MONGO_DATABASE}"
+        if MONGO_AUTH_SOURCE:
+            MONGO_URL += f"?authSource={urllib.parse.quote_plus(MONGO_AUTH_SOURCE)}"
     else:
         MONGO_URL = f"mongodb://{MONGO_HOST}:{MONGO_PORT}/{MONGO_DATABASE}"
 

@@ -79,6 +79,8 @@ web_modules/
 .env.test.local
 .env.production.local
 .env.local
+# Backups of .env, e.g. written by credential scripts
+.env*.bak
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

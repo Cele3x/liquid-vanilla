@@ -3,7 +3,7 @@ import uvicorn
 from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 from src.config import settings
-from src.database import check_connection
+from src.database import check_connection, close_client
 from src.recipes import routers as recipe_routers
 from src.tags import routers as tag_routers
 from src.categories import routers as category_routers
@@ -13,6 +13,7 @@ from src.categories import routers as category_routers
 async def lifespan(_: FastAPI):
     await check_connection()
     yield
+    close_client()
 
 # Create an instance of the FastAPI application.
 # The application is configured with the project name, description, and version.
