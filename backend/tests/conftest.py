@@ -5,6 +5,7 @@ import mongomock
 
 from src.main import app
 from src.database import get_db
+from src.recipes.routers import clear_sources_cache
 
 
 class AsyncMongoDB:
@@ -120,6 +121,7 @@ def client():
     """Test client with mocked database."""
     global _test_db
     _test_db = None  # Reset database for each test
+    clear_sources_cache()  # Sources are stored per process, not per test database
 
     app.dependency_overrides[get_db] = get_test_db
 

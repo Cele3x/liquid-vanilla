@@ -1,3 +1,5 @@
+import asyncio
+import time
 from itertools import zip_longest
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +31,32 @@ TAG_FIELDS = ("tags", "tagIds")
 
 # Recommendation slots to fill per request.
 RECOMMENDATION_SIZE = 8
+
+# Largest number of recommendations one request may ask for; a scrolling feed fetches
+# a couple of pages ahead in one go.
+MAX_RECOMMENDATION_COUNT = 24
+
+# Fields a recommendation card renders. Recommendations skip the ingredient groups and
+# instructions a full recipe carries, which make up most of a document's size.
+RECOMMENDATION_PROJECTION = {
+    field: 1 for field in (
+        "title", "rating", "sourceRating", "sourceRatingVotes", "previewImageUrlTemplate",
+        "sourceUrl", "tags", "tagIds", "source", "difficulty",
+    )
+}
+
+# How long the list of distinct sources is reused before it is read again. Sources only
+# appear when a new site is scraped, while recommendations ask for them on every request.
+SOURCES_CACHE_SECONDS = 600
+
+_sources_cache: Dict[str, Any] = {"sources": None, "expires": 0.0}
+
+# Recipes drawn at random from the whole collection before any filter is applied. A
+# leading "$sample" reads random documents directly and costs milliseconds, whereas a
+# "$sample" after a "$match" must shuffle every matching recipe of a source - hundreds
+# of thousands with the default filters. A thousand draws hold enough matches for a
+# page under all but very narrow filters; a source left short is sampled exactly.
+SAMPLE_FIRST_SIZE = 1000
 
 # Fields holding ObjectId references that arrive from clients as strings.
 OBJECT_ID_FIELDS = [
@@ -63,6 +91,45 @@ def prepare_recipe_document(recipe: Recipe) -> Dict[str, Any]:
     return recipe_dict
 
 
+def clear_sources_cache() -> None:
+    """
+    Forget the stored list of sources so the next lookup reads it from the database.
+    """
+    _sources_cache["sources"] = None
+    _sources_cache["expires"] = 0.0
+
+
+async def get_sources(db: AsyncIOMotorClient) -> List[str]:
+    """
+    List the distinct, non-empty sources, reusing a recent lookup when there is one.
+
+    :param db: Database connection
+    :returns: Source names in the order the database returned them
+    """
+    now = time.monotonic()
+    if _sources_cache["sources"] is None or now >= _sources_cache["expires"]:
+        _sources_cache["sources"] = [
+            source for source in await db[collection].distinct("source") if source
+        ]
+        _sources_cache["expires"] = now + SOURCES_CACHE_SECONDS
+    return list(_sources_cache["sources"])
+
+
+def parse_object_ids(ids: Optional[str]) -> List[ObjectId]:
+    """
+    Turn a comma-separated list of ids into ObjectIds, dropping any that do not parse.
+
+    :param ids: Comma-separated ids, or None
+    :returns: The ids that parsed, in the order given
+    """
+    if not ids:
+        return []
+    return [
+        ObjectId(part) for part in (piece.strip() for piece in ids.split(","))
+        if part and ObjectId.is_valid(part)
+    ]
+
+
 def parse_tag_ids(tag_ids: Optional[str]) -> List[ObjectId]:
     """
     Turn a comma-separated list of tag ids into ObjectIds.
@@ -74,12 +141,7 @@ def parse_tag_ids(tag_ids: Optional[str]) -> List[ObjectId]:
     :param tag_ids: Comma-separated tag ids, or None
     :returns: The ids that parsed, in the order given
     """
-    if not tag_ids:
-        return []
-    return [
-        ObjectId(tag_id) for tag_id in (part.strip() for part in tag_ids.split(","))
-        if tag_id and ObjectId.is_valid(tag_id)
-    ]
+    return parse_object_ids(tag_ids)
 
 
 def build_recommendation_filter(
@@ -95,7 +157,7 @@ def build_recommendation_filter(
     """
     Build the MongoDB filter selecting the recipes a recommendation may be drawn from.
 
-    :param exclude_ids: Recipe ids already held by locked slots
+    :param exclude_ids: Recipe ids that must not be drawn, such as locked or shown ones
     :param min_score: Minimum normalized score, where 4.0 keeps the top 20% of a source
     :param min_votes: Minimum number of votes backing the star average
     :param max_votes: Maximum number of votes backing the star average
@@ -156,9 +218,12 @@ async def sample_recipes(db: AsyncIOMotorClient, filter_query: Dict[str, Any],
     Draw random recipes, spread evenly over the sources that are in play.
 
     A single ``$sample`` over the whole collection returns recipes in proportion to how
-    many each source contributes, so one site can take every slot of a page. Sampling
-    each source separately and interleaving the results keeps the page mixed, and still
-    fills every slot from the remaining sources when one of them runs short.
+    many each source contributes, so one site can take every slot of a page. Picking
+    each source's recipes separately and interleaving them keeps the page mixed, and
+    still fills every slot from the remaining sources when one of them runs short.
+
+    Recipes are first picked from a random draw over the whole collection, which is
+    fast; only a source the draw leaves short is sampled from all its matches.
 
     :param db: Database connection
     :param filter_query: Filter selecting eligible recipes
@@ -171,29 +236,53 @@ async def sample_recipes(db: AsyncIOMotorClient, filter_query: Dict[str, Any],
 
     candidates = sources
     if candidates is None:
-        candidates = [source for source in await db[collection].distinct("source") if source]
+        candidates = await get_sources(db)
 
-    if len(candidates) <= 1:
-        query = dict(filter_query)
-        if candidates:
-            query["source"] = candidates[0]
-        pipeline = [{"$match": query}] if query else []
+    async def sample(query: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Draw up to ``needed`` random recipes matching a query, trimmed to card fields.
+
+        :param query: Filter selecting eligible recipes
+        :returns: Sampled recipe documents
+        """
+        pipeline: List[Dict[str, Any]] = [{"$match": query}] if query else []
         pipeline.append({"$sample": {"size": needed}})
+        pipeline.append({"$project": RECOMMENDATION_PROJECTION})
         return await db[collection].aggregate(pipeline).to_list(needed)
 
-    # One branch per source, each sampled to the full page size so that a source with
-    # too few matches can be covered by the others.
-    facets = {
-        f"source{index}": [
-            {"$match": {**filter_query, "source": source}},
-            {"$sample": {"size": needed}},
-        ]
-        for index, source in enumerate(candidates)
-    }
-    [grouped] = await db[collection].aggregate([{"$facet": facets}]).to_list(1)
+    if not candidates:
+        return await sample(filter_query)
+
+    # Fast path: filter a random draw from the whole collection. Each source keeps up
+    # to a full page so that a source with too few matches can be covered by the others.
+    drawn = await db[collection].aggregate([
+        {"$sample": {"size": SAMPLE_FIRST_SIZE}},
+        {"$match": {**filter_query, "source": {"$in": candidates}}},
+        {"$project": RECOMMENDATION_PROJECTION},
+    ]).to_list(None)
+
+    by_source: Dict[str, List[Dict[str, Any]]] = {source: [] for source in candidates}
+    seen_ids = set()
+    for recipe in drawn:
+        # A leading "$sample" may return the same document twice
+        bucket = by_source.get(recipe.get("source"))
+        if bucket is None or recipe["_id"] in seen_ids or len(bucket) >= needed:
+            continue
+        seen_ids.add(recipe["_id"])
+        bucket.append(recipe)
+
+    # Exact path for sources the draw left short: the filter is narrow, or the source
+    # is small. These run side by side rather than as branches of one "$facet", which
+    # cannot use an index and streams the whole collection into every branch.
+    short = [source for source in candidates if len(by_source[source]) < needed]
+    if short:
+        resampled = await asyncio.gather(
+            *(sample({**filter_query, "source": source}) for source in short)
+        )
+        by_source.update(zip(short, resampled))
 
     selected: List[Dict[str, Any]] = []
-    for row in zip_longest(*(grouped.get(key, []) for key in facets)):
+    for row in zip_longest(*(by_source[source] for source in candidates)):
         for recipe in row:
             if recipe is None:
                 continue
@@ -207,6 +296,13 @@ async def sample_recipes(db: AsyncIOMotorClient, filter_query: Dict[str, Any],
 async def get_recipe_recommendations(
         db: AsyncIOMotorClient = Depends(get_db),
         locked_ids: Optional[str] = Query(None, description="Comma-separated list of locked recipe IDs"),
+        count: int = Query(
+            RECOMMENDATION_SIZE, ge=1, le=MAX_RECOMMENDATION_COUNT,
+            description="Number of recommendations to return, locked ones included"
+        ),
+        exclude_ids: Optional[str] = Query(
+            None, description="Comma-separated list of recipe IDs to skip without returning them"
+        ),
         min_score: Optional[float] = Query(
             0.0,
             description="Minimum normalized score (0-5). 4.0 keeps the top 20% of every source",
@@ -223,7 +319,7 @@ async def get_recipe_recommendations(
         sources: Optional[str] = Query(None, description="Comma-separated list of sources"),
 ) -> Dict[str, Any]:
     """
-    Get 8 random recipe recommendations with customizable filters.
+    Get random recipe recommendations (8 by default) with customizable filters.
     Locked recipes will be kept in their positions and new random recipes will fill remaining slots.
 
     Recipes are drawn evenly from the sources in play rather than in proportion to how
@@ -231,6 +327,9 @@ async def get_recipe_recommendations(
 
     :param db: Database connection
     :param locked_ids: Comma-separated string of recipe IDs to keep locked in place
+    :param count: Number of recommendations to return, locked ones included (default 8)
+    :param exclude_ids: Comma-separated recipe IDs that must not be drawn, e.g. ones the
+        client is already showing or holding for its next page
     :param min_score: Minimum normalized score, 0-5 (default: 0.0, no restriction)
     :param min_votes: Minimum number of votes (default: 0, no restriction)
     :param max_votes: Maximum number of votes
@@ -261,13 +360,17 @@ async def get_recipe_recommendations(
                 locked_recipes = []
         
         # Calculate how many new recipes we need
-        needed_count = max(0, RECOMMENDATION_SIZE - len(locked_recipes))
+        needed_count = max(0, count - len(locked_recipes))
 
         new_recipes = []
         if needed_count > 0:
-            exclude_ids = [ObjectId(id) for id in locked_recipe_ids if ObjectId.is_valid(id)]
+            skipped_ids = [ObjectId(id) for id in locked_recipe_ids if ObjectId.is_valid(id)]
+            skipped_ids += [
+                object_id for object_id in parse_object_ids(exclude_ids)
+                if object_id not in skipped_ids
+            ]
             filter_query = build_recommendation_filter(
-                exclude_ids, min_score, min_votes, max_votes, has_image, tag_ids, difficulty,
+                skipped_ids, min_score, min_votes, max_votes, has_image, tag_ids, difficulty,
                 exclude_tag_ids
             )
 
@@ -310,8 +413,7 @@ async def get_recipe_sources(db: AsyncIOMotorClient = Depends(get_db)) -> Dict[s
     :param db: Database connection
     :returns: Dictionary containing the sources, alphabetically
     """
-    sources = [source for source in await db[collection].distinct("source") if source]
-    return {"sources": sorted(sources)}
+    return {"sources": sorted(await get_sources(db))}
 
 
 @router.get("/", status_code=status.HTTP_200_OK)
@@ -390,6 +492,7 @@ async def create_recipe(
     try:
         converted_dict = prepare_recipe_document(recipe)
         result = await db[collection].insert_one(converted_dict)
+        clear_sources_cache()
 
         if result.inserted_id:
             return str(result.inserted_id)
@@ -429,6 +532,7 @@ async def update_recipe(recipe: Recipe, recipe_id: str, db: AsyncIOMotorClient =
         {"_id": ObjectId(recipe_id)},
         {"$set": prepare_recipe_document(recipe)}
     )
+    clear_sources_cache()
     if not result:
         raise HTTPException(status_code=404, detail="Rezept nicht gefunden")
     return recipe
@@ -437,5 +541,6 @@ async def update_recipe(recipe: Recipe, recipe_id: str, db: AsyncIOMotorClient =
 @router.delete("/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_recipe(recipe_id: str, db: AsyncIOMotorClient = Depends(get_db)):
     result = await db[collection].find_one_and_delete({"_id": ObjectId(recipe_id)})
+    clear_sources_cache()
     if not result:
         raise HTTPException(status_code=404, detail="Rezept nicht gefunden")

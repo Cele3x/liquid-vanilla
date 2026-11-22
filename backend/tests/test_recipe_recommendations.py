@@ -414,3 +414,141 @@ class TestRecipeRecommendations:
         result = response.json()
         # Should still return recommendations despite invalid IDs
         assert "recommendations" in result
+    def test_recommendations_skip_excluded_ids_without_returning_them(self, client, raw_db):
+        """Excluded ids are kept out of the draw and are not returned like locked ones."""
+        ids = [
+            raw_db["recipes"].insert_one({
+                "title": f"Recipe {index}",
+                "source": "chefkoch.de",
+                "previewImageUrlTemplate": f"https://example.com/<format>/r{index}.jpg",
+            }).inserted_id
+            for index in range(10)
+        ]
+        excluded = {str(object_id) for object_id in ids[:6]}
+
+        response = client.get(
+            f"{RECIPE_URL}/recommendations", params={"exclude_ids": ",".join(excluded)}
+        )
+        assert response.status_code == 200
+
+        returned = {recipe["id"] for recipe in response.json()["recommendations"]}
+        assert returned == {str(object_id) for object_id in ids[6:]}
+
+    def test_recommendations_ignore_unparsable_excluded_ids(self, client, raw_db):
+        """A malformed excluded id is dropped instead of failing the request."""
+        raw_db["recipes"].insert_one({
+            "title": "Recipe",
+            "source": "chefkoch.de",
+            "previewImageUrlTemplate": "https://example.com/<format>/r.jpg",
+        })
+
+        response = client.get(
+            f"{RECIPE_URL}/recommendations", params={"exclude_ids": "not-an-id"}
+        )
+        assert response.status_code == 200
+        assert len(response.json()["recommendations"]) == 1
+
+    def test_recommendations_carry_card_fields_only(self, client, raw_db):
+        """Recommendations leave out the heavy recipe body a card never shows."""
+        raw_db["recipes"].insert_one({
+            "title": "Recipe",
+            "source": "chefkoch.de",
+            "sourceUrl": "https://example.com/recipe",
+            "sourceRating": 4.5,
+            "sourceRatingVotes": 12,
+            "previewImageUrlTemplate": "https://example.com/<format>/r.jpg",
+            "instructions": "A long text",
+            "ingredientsText": "Many ingredients",
+        })
+
+        response = client.get(f"{RECIPE_URL}/recommendations")
+        assert response.status_code == 200
+
+        [recipe] = response.json()["recommendations"]
+        assert recipe["title"] == "Recipe"
+        assert recipe["sourceUrl"] == "https://example.com/recipe"
+        assert recipe["rating"] == 4.5
+        assert recipe["sourceRatingVotes"] == 12
+        assert recipe["instructions"] is None
+        assert recipe["ingredientsText"] is None
+
+    @staticmethod
+    def _seed_two_sources(raw_db, per_source):
+        """Insert ``per_source`` recipes with images for chefkoch.de and kochbar.de."""
+        for source in ("chefkoch.de", "kochbar.de"):
+            for index in range(per_source):
+                raw_db["recipes"].insert_one({
+                    "title": f"{source} {index}",
+                    "source": source,
+                    "previewImageUrlTemplate": f"https://example.com/<format>/{source}{index}.jpg",
+                })
+
+    @staticmethod
+    def _count_aggregations(monkeypatch):
+        """Count the aggregations the endpoint runs against the test database."""
+        from tests.conftest import AsyncMongoCollection
+
+        calls = []
+        original = AsyncMongoCollection.aggregate
+
+        def counting(self, pipeline):
+            calls.append(pipeline)
+            return original(self, pipeline)
+
+        monkeypatch.setattr(AsyncMongoCollection, "aggregate", counting)
+        return calls
+
+    def test_recommendations_come_from_one_random_draw_when_it_suffices(
+            self, client, raw_db, monkeypatch):
+        """With enough matches in the draw, no per-source sampling runs."""
+        self._seed_two_sources(raw_db, 20)
+        calls = self._count_aggregations(monkeypatch)
+
+        response = client.get(f"{RECIPE_URL}/recommendations")
+        assert response.status_code == 200
+
+        recommendations = response.json()["recommendations"]
+        assert len(recommendations) == 8
+        assert len({recipe["id"] for recipe in recommendations}) == 8
+        sources = [recipe["source"] for recipe in recommendations]
+        # Sources alternate, whichever of them the database lists first
+        assert all(current != following for current, following in zip(sources, sources[1:]))
+        assert sources.count("chefkoch.de") == sources.count("kochbar.de") == 4
+        assert len(calls) == 1
+        assert "$sample" in calls[0][0]
+
+    def test_recommendations_sample_a_source_exactly_when_the_draw_is_short(
+            self, client, raw_db, monkeypatch):
+        """A source the random draw leaves short is sampled from all its matches."""
+        from src.recipes import routers
+
+        self._seed_two_sources(raw_db, 20)
+        monkeypatch.setattr(routers, "SAMPLE_FIRST_SIZE", 4)
+        calls = self._count_aggregations(monkeypatch)
+
+        response = client.get(f"{RECIPE_URL}/recommendations")
+        assert response.status_code == 200
+
+        recommendations = response.json()["recommendations"]
+        assert len(recommendations) == 8
+        assert len({recipe["id"] for recipe in recommendations}) == 8
+        # The draw of 4 cannot fill either source, so both are sampled exactly
+        assert len(calls) == 3
+        assert all("$match" in pipeline[0] for pipeline in calls[1:])
+
+    def test_recommendations_return_the_requested_count(self, client, raw_db):
+        """A feed can ask for more than one page at once."""
+        self._seed_two_sources(raw_db, 20)
+
+        response = client.get(f"{RECIPE_URL}/recommendations", params={"count": 16})
+        assert response.status_code == 200
+
+        recommendations = response.json()["recommendations"]
+        assert len(recommendations) == 16
+        assert len({recipe["id"] for recipe in recommendations}) == 16
+
+    @pytest.mark.parametrize("count", [0, 25])
+    def test_recommendations_reject_an_out_of_range_count(self, client, count):
+        """The count is bounded so one request cannot ask for the whole collection."""
+        response = client.get(f"{RECIPE_URL}/recommendations", params={"count": count})
+        assert response.status_code == 422
