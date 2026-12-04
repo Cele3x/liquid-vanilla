@@ -41,6 +41,8 @@ const shownRecipes = computed(() =>
   isMobile.value ? feed.items.value : queue.recommendations.value
 )
 const loading = computed(() => (isMobile.value ? feed.loadingMore.value : queue.loading.value))
+// A failed request also leaves the page empty, but the filters are not to blame then
+const failed = computed(() => (isMobile.value ? feed.failed.value : queue.failed.value))
 
 const loadingPlaceholders = computed(() => {
   if (!loading.value) return 0
@@ -401,10 +403,24 @@ onUnmounted(() => {
       v-if="!loading && !shownRecipes.length && loadingPlaceholders === 0"
       class="text-center mt-8"
     >
-      <p class="text-dark dark:text-light text-lg">Keine Rezepte für diese Filter.</p>
-      <p v-if="hasRestrictions" class="text-sm text-secondary dark:text-accent mt-2">
-        Entferne oben einen Filter mit ×, um mehr Rezepte zu sehen.
-      </p>
+      <template v-if="failed">
+        <p class="text-dark dark:text-light text-lg mb-4">
+          Empfehlungen konnten nicht geladen werden.
+        </p>
+        <button
+          type="button"
+          class="h-9 px-5 text-sm font-montserrat font-medium bg-gold-light dark:bg-gold text-primary hover:bg-gold-hover-light dark:hover:bg-gold-hover transition-colors cursor-pointer"
+          @click="loadRecommendations"
+        >
+          Erneut versuchen
+        </button>
+      </template>
+      <template v-else>
+        <p class="text-dark dark:text-light text-lg">Keine Rezepte für diese Filter.</p>
+        <p v-if="hasRestrictions" class="text-sm text-secondary dark:text-accent mt-2">
+          Entferne oben einen Filter mit ×, um mehr Rezepte zu sehen.
+        </p>
+      </template>
     </div>
   </div>
 </template>

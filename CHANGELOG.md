@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Filter anwenden" button. A compact bar shows every filter in effect, the default
   quality and image filters included, as a chip that lifts it. The panel is a narrow
   popover on desktop and a bottom sheet on phones. Quality is chosen from presets,
-  and the most used tags are offered without searching
+  and the most used tags are offered without searching. An empty page now says
+  whether nothing matched or loading failed, with a retry for the latter
 - **Removed the difficulty and minimum-votes filters** from the recommendation page;
   saved values for them are ignored
 - **Better contrast on gold**: buttons and highlights use dark text instead of white,

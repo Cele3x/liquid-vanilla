@@ -180,4 +180,19 @@ describe('useRecommendationFeed', () => {
     expect(feed.exhausted.value).toBe(true)
     expect(feed.items.value).toHaveLength(5)
   })
+
+  it('tells a failed request apart from an empty result', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    getRecommendations.mockRejectedValueOnce(new Error('offline'))
+    const feed = useRecommendationFeed({ preloadImage: vi.fn() })
+
+    await feed.setFilters(filters)
+    expect(feed.failed.value).toBe(true)
+    expect(feed.exhausted.value).toBe(false)
+
+    serveFreshRecipes()
+    await feed.reset()
+    expect(feed.failed.value).toBe(false)
+    expect(feed.items.value).toHaveLength(RECOMMENDATION_SIZE)
+  })
 })
