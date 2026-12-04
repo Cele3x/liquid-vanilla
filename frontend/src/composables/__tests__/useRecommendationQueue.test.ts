@@ -11,12 +11,9 @@ const getRecommendations = vi.mocked(recipeService.getRecommendations)
 
 const filters: RecommendationFilters = {
   minScore: 0,
-  minVotes: 0,
-  maxVotes: null,
   hasImage: true,
   tagIds: [],
   excludeTagIds: [],
-  difficulty: [],
   sources: []
 }
 

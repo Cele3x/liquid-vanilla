@@ -62,10 +62,8 @@ describe('recipeService', () => {
       const lockedIds = ['locked1', 'locked2']
       const filters = {
         minScore: 4.0,
-        minVotes: 25,
         tagIds: ['6628c62d9b0fefc37a4de8d9', '6628c62d9b0fefc37a4de8da'],
         hasImage: true,
-        difficulty: [1, 2, 3],
         sources: ['chefkoch.de', 'kochbar.de']
       }
 
@@ -76,10 +74,8 @@ describe('recipeService', () => {
         params: {
           locked_ids: 'locked1,locked2',
           min_score: 4.0,
-          min_votes: 25,
           tag_ids: '6628c62d9b0fefc37a4de8d9,6628c62d9b0fefc37a4de8da',
           has_image: true,
-          difficulty: '1,2,3',
           sources: 'chefkoch.de,kochbar.de'
         }
       })
@@ -91,7 +87,6 @@ describe('recipeService', () => {
 
       const filters = {
         minScore: 4.0,
-        minVotes: 25,
         tagIds: [], // Empty array
         hasImage: true
       }
@@ -102,7 +97,6 @@ describe('recipeService', () => {
       expect(api.get).toHaveBeenCalledWith('/recipes/recommendations', {
         params: {
           min_score: 4.0,
-          min_votes: 25,
           has_image: true
           // tag_ids should not be present
         }
