@@ -7,19 +7,31 @@
     <!-- Backdrop: tapping outside the open panel closes it -->
     <div
       v-if="showFilters"
-      class="fixed inset-0 bg-black/30 -z-10"
+      class="fixed inset-0 bg-black/30 md:bg-transparent"
       aria-hidden="true"
-      @click="showFilters = false"
+      data-test="backdrop"
+      @click="closePanel"
     ></div>
 
-    <!-- Filter Toggle Button -->
-    <button
-      @click="showFilters = !showFilters"
-      class="w-full flex items-center justify-between bg-light dark:bg-secondary hover:bg-secondary-light dark:hover:bg-primary px-4 py-3 transition-colors text-dark dark:text-light cursor-pointer"
-      :class="{ 'bg-gold-light/20 dark:bg-gold/20 border-2 border': activeFiltersCount > 0 }"
+    <!-- Filter bar: the panel toggle and every active filter as a removable chip -->
+    <div
+      class="relative flex items-center gap-2 px-4 py-2 bg-light dark:bg-secondary border-b border-secondary-light/60 dark:border-accent/20"
     >
-      <div class="flex items-center gap-2">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <button
+        type="button"
+        class="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 text-sm font-montserrat font-medium bg-gold-light dark:bg-gold text-primary hover:bg-gold-hover-light dark:hover:bg-gold-hover transition-colors cursor-pointer"
+        :aria-expanded="showFilters"
+        :aria-controls="PANEL_ID"
+        data-test="toggle"
+        @click="showFilters = !showFilters"
+      >
+        <svg
+          class="w-4 h-4"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <path
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -27,264 +39,197 @@
             d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707v4.586l-4-2V12a1 1 0 00-.293-.707L3.293 4.707A1 1 0 013 4z"
           />
         </svg>
-        <span class="font-medium">Rezept-Filter</span>
-        <span
-          v-if="activeFiltersCount > 0"
-          class="bg-gold-light dark:bg-gold text-white text-sm px-2 py-1"
-        >
-          {{ activeFiltersCount }}
-        </span>
-      </div>
-      <svg
-        class="w-5 h-5 transition-transform duration-200"
-        :class="{ 'rotate-180': showFilters }"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-      </svg>
-    </button>
+        Filter
+      </button>
 
-    <!-- Filter Panel -->
+      <div class="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <button
+          v-for="chip in restrictions"
+          :key="chip.key"
+          type="button"
+          class="shrink-0 inline-flex items-center gap-1 h-8 px-2.5 text-sm whitespace-nowrap border border-gold-light/60 dark:border-gold/60 text-dark dark:text-light hover:bg-gold-light/15 dark:hover:bg-gold/20 transition-colors cursor-pointer"
+          :aria-label="`${chip.label} entfernen`"
+          data-test="chip"
+          @click="chip.clear()"
+        >
+          {{ chip.label }}
+          <svg
+            class="w-3 h-3"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M6 18L18 6M6 6l12 12"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <button
+        v-if="!isDefault"
+        type="button"
+        class="shrink-0 text-sm text-secondary dark:text-accent underline-offset-2 hover:underline hover:text-dark dark:hover:text-light cursor-pointer"
+        data-test="reset"
+        @click="resetFilters"
+      >
+        Zurücksetzen
+      </button>
+    </div>
+
+    <!-- Panel: a bottom sheet on phones, a narrow popover under the button from md up -->
     <div
       v-show="showFilters"
-      class="absolute left-0 right-0 top-full max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain shadow-lg bg-white dark:bg-secondary border border p-4 space-y-6"
+      :id="PANEL_ID"
+      role="dialog"
+      aria-label="Rezept-Filter"
+      class="fixed inset-x-0 bottom-0 max-h-[85dvh] md:absolute md:inset-x-auto md:bottom-auto md:left-4 md:top-full md:mt-1 md:w-[28rem] md:max-h-[calc(100dvh-8rem)] flex flex-col shadow-lg bg-light dark:bg-secondary border-t md:border border-secondary-light dark:border-accent/40"
+      data-test="panel"
     >
-      <!-- Quality Filter -->
-      <div class="filter-section">
-        <label class="block text-base font-medium text-dark dark:text-light mb-3">
-          Qualität: {{ scoreLabel(filters.minScore) }}
-        </label>
-        <p class="text-sm text-secondary dark:text-accent mb-3">
-          Vergleicht jedes Rezept mit den anderen der gleichen Seite, damit Rezepte von streng und
-          großzügig bewertenden Seiten gemeinsam gefiltert werden können.
-        </p>
-        <div class="flex items-center gap-2 mb-2">
-          <button
-            v-for="preset in scorePresets"
-            :key="preset"
-            @click="filters.minScore = preset"
-            class="px-3 py-1 text-sm border transition-colors cursor-pointer"
-            :class="
-              filters.minScore === preset
-                ? 'bg-gold-light dark:bg-gold text-white border'
-                : 'bg-white dark:bg-primary hover:bg-secondary-light dark:hover:bg-secondary border text-dark dark:text-light'
-            "
-          >
-            {{ scoreLabel(preset) }}
-          </button>
-        </div>
-        <input
-          v-model.number="filters.minScore"
-          type="range"
-          min="0"
-          max="5"
-          step="0.1"
-          class="w-full h-2 bg-gold-light dark:bg-gold appearance-none cursor-pointer slider"
-        />
-      </div>
-
-      <!-- Votes Filter -->
-      <div class="filter-section">
-        <label class="block text-base font-medium text-dark dark:text-light mb-3">
-          Mindest-Stimmen: {{ filters.minVotes }}
-        </label>
-        <div class="flex items-center gap-2 mb-2">
-          <button
-            v-for="preset in votePresets"
-            :key="preset"
-            @click="filters.minVotes = preset"
-            class="px-3 py-1 text-sm border transition-colors cursor-pointer"
-            :class="
-              filters.minVotes === preset
-                ? 'bg-gold-light dark:bg-gold text-white border'
-                : 'bg-white dark:bg-primary hover:bg-secondary-light dark:hover:bg-secondary border text-dark dark:text-light'
-            "
-          >
-            {{ preset }}+
-          </button>
-        </div>
-        <input
-          v-model.number="filters.minVotes"
-          type="range"
-          min="0"
-          max="250"
-          step="5"
-          class="w-full h-2 bg-gold-light dark:bg-gold appearance-none cursor-pointer slider"
-        />
-      </div>
-
-      <!-- Sources Filter -->
-      <div v-if="availableSources.length > 1" class="filter-section">
-        <label class="block text-base font-medium text-dark dark:text-light mb-3">Quellen</label>
-        <div class="flex flex-wrap gap-2">
-          <button
-            v-for="source in availableSources"
-            :key="source"
-            @click="toggleSource(source)"
-            class="px-3 py-1 text-sm border transition-colors cursor-pointer"
-            :class="
-              isSourceSelected(source)
-                ? 'bg-gold-light dark:bg-gold text-white border'
-                : 'bg-white dark:bg-primary hover:bg-secondary-light dark:hover:bg-secondary border text-dark dark:text-light'
-            "
-          >
-            {{ source }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Has Image Toggle -->
-      <div class="filter-section">
-        <label class="flex items-center justify-between">
-          <span class="text-base font-medium text-dark dark:text-light"
-            >Nur Rezepte mit Bildern</span
-          >
-          <div
-            @click="filters.hasImage = !filters.hasImage"
-            class="relative inline-flex items-center h-6 w-11 cursor-pointer transition-colors"
-            :class="filters.hasImage ? 'bg-gold-light dark:bg-gold' : 'bg-accent'"
-          >
-            <span
-              class="inline-block w-4 h-4 transform bg-white transition-transform"
-              :class="filters.hasImage ? 'translate-x-6' : 'translate-x-1'"
-            ></span>
-          </div>
-        </label>
-      </div>
-
-      <!-- Tags Filter -->
-      <div class="filter-section">
-        <label class="block text-base font-medium text-dark dark:text-light mb-3">Tags</label>
-
-        <!-- Selected Tags (always visible) -->
-        <div v-if="selectedTags.length > 0" class="mb-3">
-          <span class="block text-sm text-dark dark:text-light mb-1">Enthalten</span>
-          <div class="flex flex-wrap gap-1">
+      <div class="flex-1 overflow-y-auto overscroll-contain p-4 space-y-5">
+        <!-- Quality -->
+        <section>
+          <div class="flex items-center gap-2 mb-2">
+            <h3 :class="SECTION_LABEL">Qualität</h3>
             <button
-              v-for="tag in selectedTags"
-              :key="tag.id"
-              @click="removeTag(tag.id)"
-              class="inline-flex items-center gap-1 px-2 py-1 text-sm bg-gold-light dark:bg-gold text-white hover:bg-gold-hover-light dark:hover:bg-gold-hover transition-colors cursor-pointer"
+              type="button"
+              class="w-5 h-5 inline-flex items-center justify-center text-xs border border-secondary-light dark:border-accent/60 text-secondary dark:text-accent hover:text-dark dark:hover:text-light cursor-pointer"
+              :aria-expanded="showQualityInfo"
+              aria-label="Was bedeutet Qualität?"
+              :title="QUALITY_INFO"
+              @click="showQualityInfo = !showQualityInfo"
             >
-              {{ tag.name }}
-              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
+              i
             </button>
           </div>
-        </div>
-
-        <!-- Excluded Tags (always visible) -->
-        <div v-if="excludedTags.length > 0" class="mb-3">
-          <span class="block text-sm text-dark dark:text-light mb-1">Ausgeschlossen</span>
-          <div class="flex flex-wrap gap-1">
+          <p v-if="showQualityInfo" class="text-xs text-secondary dark:text-accent mb-2">
+            {{ QUALITY_INFO }}
+          </p>
+          <div :class="SEGMENTED" role="group" aria-label="Qualität">
             <button
-              v-for="tag in excludedTags"
-              :key="tag.id"
-              @click="removeExcludedTag(tag.id)"
-              class="inline-flex items-center gap-1 px-2 py-1 text-sm line-through border border-dark dark:border-light text-dark dark:text-light hover:bg-light dark:hover:bg-accent transition-colors cursor-pointer"
+              v-for="preset in SCORE_PRESETS"
+              :key="preset"
+              type="button"
+              :class="[SEGMENT, filters.minScore === preset ? SEGMENT_ON : SEGMENT_OFF]"
+              :aria-pressed="filters.minScore === preset"
+              data-test="score"
+              @click="filters.minScore = preset"
             >
-              {{ tag.name }}
-              <svg
-                class="w-3 h-3 no-underline"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
+              {{ scoreLabel(preset) }}
             </button>
           </div>
-        </div>
+        </section>
 
-        <!-- Search Input -->
-        <div class="mb-3">
+        <!-- Tags -->
+        <section>
+          <h3 :class="[SECTION_LABEL, 'mb-1']">Tags</h3>
+          <p class="text-xs text-secondary dark:text-accent mb-2">
+            Antippen: <span class="text-dark dark:text-light">mit</span> → ohne → egal
+          </p>
           <input
             v-model="searchTags"
-            type="text"
-            placeholder="Tags suchen zum Hinzufügen..."
-            class="w-full px-3 py-2 text-sm border border bg-white dark:bg-secondary text-dark dark:text-light placeholder-secondary dark:placeholder-light focus:outline-none focus:border dark:focus:border-gold"
+            type="search"
+            placeholder="Tags suchen…"
+            aria-label="Tags suchen"
+            class="w-full h-9 px-3 mb-2 text-sm border border-secondary-light dark:border-accent/40 bg-light dark:bg-primary text-dark dark:text-light placeholder-secondary dark:placeholder-accent focus:outline-none focus:border-gold-light dark:focus:border-gold"
+            data-test="tag-search"
           />
-        </div>
-
-        <!-- Search Results (only when searching) -->
-        <div v-if="searchTags" class="max-h-32 overflow-y-auto space-y-1">
-          <div
-            v-for="tag in searchResults"
-            :key="tag.id"
-            class="flex items-center gap-2 w-full p-1 hover:bg-light dark:hover:bg-accent transition-colors"
-          >
-            <span class="text-sm text-dark dark:text-light flex-1 text-left">{{ tag.name }}</span>
+          <div class="flex flex-wrap gap-1.5">
             <button
-              @click="addTag(tag.id)"
-              class="px-2 py-0.5 text-sm border border-gold-light dark:border-gold text-gold-light dark:text-gold hover:bg-gold-light dark:hover:bg-gold hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
-              :disabled="filters.tagIds.includes(tag.id)"
-              :title="`${tag.name} verlangen`"
+              v-for="tag in visibleTags"
+              :key="tag.id"
+              type="button"
+              class="inline-flex items-center gap-1 h-8 px-2.5 text-sm border transition-colors cursor-pointer"
+              :class="TAG_STATE_CLASSES[tagState(tag.id)]"
+              :aria-label="`${tag.name}: ${TAG_STATE_NAMES[tagState(tag.id)]}`"
+              data-test="tag"
+              @click="cycleTag(tag.id)"
             >
-              Nur mit
+              <span v-if="tagState(tag.id) === 'include'" aria-hidden="true">+</span>
+              <span v-else-if="tagState(tag.id) === 'exclude'" aria-hidden="true">−</span>
+              <span :class="{ 'line-through': tagState(tag.id) === 'exclude' }">{{
+                tag.name
+              }}</span>
             </button>
-            <button
-              @click="excludeTag(tag.id)"
-              class="px-2 py-0.5 text-sm border border-dark dark:border-light text-dark dark:text-light hover:bg-dark dark:hover:bg-light hover:text-light dark:hover:text-dark transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
-              :disabled="filters.excludeTagIds.includes(tag.id)"
-              :title="`${tag.name} ausschließen`"
+            <p
+              v-if="searchTags && visibleTags.length === 0"
+              class="text-sm text-secondary dark:text-accent"
             >
-              Ohne
+              Keine Tags gefunden für „{{ searchTags }}“
+            </p>
+          </div>
+        </section>
+
+        <!-- Sources -->
+        <section v-if="availableSources.length > 1">
+          <h3 :class="[SECTION_LABEL, 'mb-2']">Quellen</h3>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="source in availableSources"
+              :key="source"
+              type="button"
+              class="h-8 px-2.5 text-sm border transition-colors cursor-pointer"
+              :class="
+                isSourceSelected(source) ? TAG_STATE_CLASSES.include : TAG_STATE_CLASSES.neutral
+              "
+              :aria-pressed="isSourceSelected(source)"
+              data-test="source"
+              @click="toggleSource(source)"
+            >
+              {{ source }}
             </button>
           </div>
-          <div v-if="searchResults.length === 0" class="p-2 text-sm text-gold-light dark:text-gold">
-            Keine Tags gefunden für "{{ searchTags }}"
-          </div>
-        </div>
-      </div>
+        </section>
 
-      <!-- Difficulty Filter -->
-      <div class="filter-section">
-        <label class="block text-base font-medium text-dark dark:text-light mb-3"
-          >Schwierigkeit</label
-        >
-        <div class="flex gap-2">
+        <!-- Images -->
+        <section class="flex items-center justify-between">
+          <span id="has-image-label" class="text-sm text-dark dark:text-light">
+            Nur Rezepte mit Bild
+          </span>
           <button
-            v-for="level in [1, 2, 3]"
-            :key="level"
-            @click="toggleDifficulty(level)"
-            class="flex-1 py-2 px-3 text-base font-medium border-2 transition-colors cursor-pointer"
+            type="button"
+            role="switch"
+            :aria-checked="filters.hasImage"
+            aria-labelledby="has-image-label"
+            class="relative inline-flex items-center h-6 w-11 cursor-pointer transition-colors"
             :class="
-              filters.difficulty.includes(level)
-                ? 'bg-gold-light dark:bg-gold text-white border'
-                : 'bg-white dark:bg-primary text-dark dark:text-light border hover:bg-secondary-light dark:hover:bg-secondary'
+              filters.hasImage
+                ? 'bg-gold-light dark:bg-gold'
+                : 'bg-secondary-light dark:bg-accent/40'
             "
+            data-test="has-image"
+            @click="filters.hasImage = !filters.hasImage"
           >
-            {{ level === 1 ? 'Einfach' : level === 2 ? 'Mittel' : 'Schwer' }}
+            <span
+              class="inline-block w-4 h-4 transform bg-light dark:bg-primary transition-transform"
+              :class="filters.hasImage ? 'translate-x-6' : 'translate-x-1'"
+            ></span>
           </button>
-        </div>
+        </section>
       </div>
 
-      <!-- Action Buttons -->
-      <div class="flex gap-2 pt-4">
+      <!-- Changes apply on their own; the footer only resets or closes -->
+      <div
+        class="flex items-center justify-between gap-2 px-4 py-3 border-t border-secondary-light/60 dark:border-accent/20"
+      >
         <button
+          type="button"
+          class="text-sm text-secondary dark:text-accent hover:underline hover:text-dark dark:hover:text-light cursor-pointer"
           @click="resetFilters"
-          class="flex-1 py-2 px-4 text-base font-medium text-dark dark:text-light bg-white dark:bg-primary hover:bg-secondary-light dark:hover:bg-secondary border transition-colors cursor-pointer"
         >
           Zurücksetzen
         </button>
         <button
-          @click="applyFilters"
-          class="flex-1 py-2 px-4 text-base font-medium text-white bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover border transition-colors cursor-pointer"
+          type="button"
+          class="h-9 px-5 text-sm font-montserrat font-medium bg-gold-light dark:bg-gold text-primary hover:bg-gold-hover-light dark:hover:bg-gold-hover transition-colors cursor-pointer"
+          data-test="done"
+          @click="closePanel"
         >
-          Filter anwenden
+          Fertig
         </button>
       </div>
     </div>
@@ -296,138 +241,205 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { tagService } from '@/services/tagService'
 import { HEADER_HEIGHT, useHeaderVisibility } from '@/composables/useHeaderVisibility'
 import { recipeService } from '@/services/recipeService'
-import type { RecommendationFilters } from '@/types/recommendations'
+import type { FilterRestriction, RecommendationFilters } from '@/types/recommendations'
+
+interface FilterTag {
+  id: string
+  name: string
+  usage_count?: number
+}
+
+type TagState = 'neutral' | 'include' | 'exclude'
 
 const emit = defineEmits<{
   'filters-changed': [filters: RecommendationFilters]
 }>()
 
-const showFilters = ref(false)
+const PANEL_ID = 'recommendation-filter-panel'
 
-const { hidden: headerHidden, pin: pinHeader, unpin: unpinHeader } = useHeaderVisibility()
+/** Pause after the last change before the feed reloads, so quick taps reload once. */
+const APPLY_DELAY_MS = 300
 
-// The open panel hangs below the header; keep the header in place while it is open
-watch(showFilters, (open) => (open ? pinHeader() : unpinHeader()))
-onUnmounted(() => {
-  if (showFilters.value) unpinHeader()
-})
-const availableTags = ref<Array<{ id: string; name: string }>>([])
-const availableSources = ref<string[]>([])
-const searchTags = ref('')
+/** Tags offered before the user types: the most used ones. */
+const POPULAR_TAG_COUNT = 12
 
-// Default filters - the quality floor keeps recommendations worth showing, everything
-// else stays permissive so the user only ever narrows.
-const defaultFilters: RecommendationFilters = {
-  minScore: 3.5, // Top 30% of every source
-  minVotes: 0, // Start permissive, user can increase
-  maxVotes: null,
-  hasImage: true, // Only recipes with images by default
-  tagIds: [],
-  excludeTagIds: [],
-  difficulty: [1, 2, 3], // All difficulties allowed by default
-  sources: [] // Empty means every source
-}
+/** Most search hits listed at once. */
+const SEARCH_RESULT_LIMIT = 20
 
 // Versioned because the stored rating filter used to mean stars and now means rank;
 // carrying the old value over would silently apply a filter the user never chose.
 const STORAGE_KEY = 'recommendationFilters.v2'
 
-// Load filters from localStorage or use defaults
+// The score is a rank inside its own source, so a threshold selects the same share of
+// every site.
+const SCORE_PRESETS = [0, 3.0, 3.5, 4.0, 4.5]
+
+const QUALITY_INFO =
+  'Jedes Rezept wird mit den anderen seiner Seite verglichen. So lassen sich Seiten, die streng oder großzügig bewerten, gemeinsam filtern.'
+
+const SECTION_LABEL =
+  'text-xs font-montserrat font-medium uppercase tracking-wider text-secondary dark:text-accent'
+const SEGMENTED =
+  'flex border border-secondary-light dark:border-accent/40 divide-x divide-secondary-light dark:divide-accent/40'
+const SEGMENT = 'flex-1 h-9 text-sm transition-colors cursor-pointer'
+const SEGMENT_ON = 'bg-gold-light dark:bg-gold text-primary font-medium'
+const SEGMENT_OFF = 'text-dark dark:text-light hover:bg-secondary-light/30 dark:hover:bg-primary/40'
+
+const TAG_STATE_CLASSES: Record<TagState, string> = {
+  neutral:
+    'border-secondary-light dark:border-accent/40 text-dark dark:text-light hover:bg-secondary-light/30 dark:hover:bg-primary/40',
+  include:
+    'border-gold-light dark:border-gold bg-gold-light dark:bg-gold text-primary font-medium hover:bg-gold-hover-light dark:hover:bg-gold-hover',
+  exclude:
+    'border-dark dark:border-light text-dark dark:text-light hover:bg-secondary-light/30 dark:hover:bg-primary/40'
+}
+
+const TAG_STATE_NAMES: Record<TagState, string> = {
+  neutral: 'egal',
+  include: 'nur mit',
+  exclude: 'ohne'
+}
+
+// The quality floor keeps recommendations worth showing; everything else stays
+// permissive so the user only ever narrows.
+const DEFAULT_FILTERS: RecommendationFilters = {
+  minScore: 3.5, // Top 30% of every source
+  hasImage: true,
+  tagIds: [],
+  excludeTagIds: [],
+  sources: [] // Empty means every source
+}
+
+const freshDefaults = (): RecommendationFilters => ({
+  ...DEFAULT_FILTERS,
+  tagIds: [],
+  excludeTagIds: [],
+  sources: []
+})
+
+/**
+ * Snap a score to the closest preset.
+ *
+ * Older versions had a slider, so a stored value may sit between presets, where no
+ * button would show as selected.
+ *
+ * @param score - Stored minimum score
+ * @returns The nearest preset
+ */
+const nearestPreset = (score: number): number =>
+  SCORE_PRESETS.reduce((best, preset) =>
+    Math.abs(preset - score) < Math.abs(best - score) ? preset : best
+  )
+
+/**
+ * Load the saved filters, keeping only the fields the panel still offers.
+ *
+ * Difficulty and minimum votes were removed from the panel; a stored value for either
+ * would narrow the results with no way to see or undo it, so they are dropped.
+ *
+ * @returns Filters to start from
+ */
 const loadFiltersFromStorage = (): RecommendationFilters => {
+  const filters = freshDefaults()
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored) {
-      const parsed = JSON.parse(stored)
-      // Merge with defaults to handle any missing properties
-      return { ...defaultFilters, ...parsed }
-    }
+    if (!stored) return filters
+    const parsed = JSON.parse(stored) as Partial<RecommendationFilters>
+    if (typeof parsed.minScore === 'number') filters.minScore = nearestPreset(parsed.minScore)
+    if (typeof parsed.hasImage === 'boolean') filters.hasImage = parsed.hasImage
+    if (Array.isArray(parsed.tagIds)) filters.tagIds = [...parsed.tagIds]
+    if (Array.isArray(parsed.excludeTagIds)) filters.excludeTagIds = [...parsed.excludeTagIds]
+    if (Array.isArray(parsed.sources)) filters.sources = [...parsed.sources]
   } catch (error) {
     console.warn('Failed to load filters from localStorage:', error)
   }
-  return { ...defaultFilters }
+  return filters
 }
 
+const showFilters = ref(false)
+const showQualityInfo = ref(false)
+const availableTags = ref<FilterTag[]>([])
+const availableSources = ref<string[]>([])
+const searchTags = ref('')
 const filters = ref<RecommendationFilters>(loadFiltersFromStorage())
 
-// Preset values. The score is a rank inside its own source, so a threshold selects the
-// same share of every site; the vote presets stay inside the range the smaller source
-// actually reaches.
-const scorePresets = [0, 3.0, 3.5, 4.0, 4.5]
-const votePresets = [0, 5, 10, 25, 50]
+const { hidden: headerHidden, pin: pinHeader, unpin: unpinHeader } = useHeaderVisibility()
+
+// The open panel hangs below the header; keep the header in place while it is open
+watch(showFilters, (open) => (open ? pinHeader() : unpinHeader()))
+
+const closePanel = (): void => {
+  showFilters.value = false
+}
+
+const onKeydown = (event: KeyboardEvent): void => {
+  if (event.key === 'Escape' && showFilters.value) closePanel()
+}
 
 /**
  * Describe a score threshold as the share of recipes it keeps.
  *
  * @param score - Minimum score between 0 and 5
- * @returns Label for the button or heading
+ * @returns Label for the button or chip
  */
 const scoreLabel = (score: number): string => {
-  if (!score) return 'Beliebig'
+  if (!score) return 'Alle'
   return `Top ${Math.round((1 - score / 5) * 100)}%`
 }
 
-// Computed properties
-const selectedTags = computed(() => {
-  if (!availableTags.value || !filters.value.tagIds) return []
-  return availableTags.value.filter((tag) => filters.value.tagIds.includes(tag.id))
+const tagName = (tagId: string): string =>
+  availableTags.value.find((tag) => tag.id === tagId)?.name ?? '…'
+
+const tagState = (tagId: string): TagState => {
+  if (filters.value.tagIds.includes(tagId)) return 'include'
+  if (filters.value.excludeTagIds.includes(tagId)) return 'exclude'
+  return 'neutral'
+}
+
+const removeTag = (tagId: string): void => {
+  filters.value.tagIds = filters.value.tagIds.filter((id) => id !== tagId)
+}
+
+const removeExcludedTag = (tagId: string): void => {
+  filters.value.excludeTagIds = filters.value.excludeTagIds.filter((id) => id !== tagId)
+}
+
+/**
+ * Move a tag one step along neutral → required → excluded → neutral.
+ *
+ * A tag is never on both lists: that would ask for recipes that carry it and do not.
+ *
+ * @param tagId - Tag that was tapped
+ */
+const cycleTag = (tagId: string): void => {
+  const state = tagState(tagId)
+  if (state === 'neutral') {
+    filters.value.tagIds = [...filters.value.tagIds, tagId]
+  } else if (state === 'include') {
+    removeTag(tagId)
+    filters.value.excludeTagIds = [...filters.value.excludeTagIds, tagId]
+  } else {
+    removeExcludedTag(tagId)
+  }
+}
+
+// Chosen tags stay listed first so they can be cycled back without searching for them
+const visibleTags = computed<FilterTag[]>(() => {
+  const query = searchTags.value.trim().toLowerCase()
+  if (query) {
+    return availableTags.value
+      .filter((tag) => tag.name.toLowerCase().includes(query))
+      .slice(0, SEARCH_RESULT_LIMIT)
+  }
+  const chosen = new Set([...filters.value.tagIds, ...filters.value.excludeTagIds])
+  const chosenTags = availableTags.value.filter((tag) => chosen.has(tag.id))
+  const popular = [...availableTags.value]
+    .filter((tag) => !chosen.has(tag.id))
+    .sort((a, b) => (b.usage_count ?? 0) - (a.usage_count ?? 0))
+    .slice(0, POPULAR_TAG_COUNT)
+  return [...chosenTags, ...popular]
 })
 
-const excludedTags = computed(() => {
-  if (!availableTags.value || !filters.value.excludeTagIds) return []
-  return availableTags.value.filter((tag) => filters.value.excludeTagIds.includes(tag.id))
-})
-
-const searchResults = computed(() => {
-  if (!searchTags.value || !availableTags.value) {
-    return []
-  }
-  return availableTags.value
-    .filter((tag) => tag.name.toLowerCase().includes(searchTags.value.toLowerCase()))
-    .slice(0, 20) // Limit to 20 results
-})
-
-const activeFiltersCount = computed(() => {
-  let count = 0
-
-  // Check if quality is different from default
-  if (filters.value.minScore !== defaultFilters.minScore) {
-    count++
-  }
-
-  // Check if votes is different from default
-  if (filters.value.minVotes !== defaultFilters.minVotes) {
-    count++
-  }
-
-  // Check if has image is different from default
-  if (filters.value.hasImage !== defaultFilters.hasImage) {
-    count++
-  }
-
-  // Check if difficulty is different from default
-  if (filters.value.difficulty.length !== 3) {
-    count++
-  }
-
-  // Check if tags are selected
-  if (filters.value.tagIds.length > 0) {
-    count++
-  }
-
-  // Check if tags are excluded
-  if (filters.value.excludeTagIds.length > 0) {
-    count++
-  }
-
-  // Check if the sources are restricted
-  if (filters.value.sources.length > 0) {
-    count++
-  }
-
-  return count
-})
-
-// Methods
 const isSourceSelected = (source: string): boolean =>
   filters.value.sources.length === 0 || filters.value.sources.includes(source)
 
@@ -439,7 +451,7 @@ const isSourceSelected = (source: string): boolean =>
  *
  * @param source - Source to toggle
  */
-const toggleSource = (source: string) => {
+const toggleSource = (source: string): void => {
   const selected =
     filters.value.sources.length === 0 ? [...availableSources.value] : [...filters.value.sources]
   const index = selected.indexOf(source)
@@ -453,132 +465,117 @@ const toggleSource = (source: string) => {
   filters.value.sources = selected.length === availableSources.value.length ? [] : selected
 }
 
-const toggleDifficulty = (level: number) => {
-  const index = filters.value.difficulty.indexOf(level)
-  if (index > -1) {
-    filters.value.difficulty.splice(index, 1)
-  } else {
-    filters.value.difficulty.push(level)
+const tagRestrictions = (): FilterRestriction[] => [
+  ...filters.value.tagIds.map((id) => ({
+    key: `tag-${id}`,
+    label: `Mit ${tagName(id)}`,
+    clear: () => removeTag(id)
+  })),
+  ...filters.value.excludeTagIds.map((id) => ({
+    key: `exclude-${id}`,
+    label: `Ohne ${tagName(id)}`,
+    clear: () => removeExcludedTag(id)
+  }))
+]
+
+const sourceRestriction = (): FilterRestriction[] =>
+  filters.value.sources.length
+    ? [
+        {
+          key: 'sources',
+          label: filters.value.sources.join(', '),
+          clear: () => (filters.value.sources = [])
+        }
+      ]
+    : []
+
+// Everything that narrows the results, defaults included, as one list: the bar shows
+// it, and each × lifts that restriction. Showing the defaults matters - the quality
+// floor and the image filter can be what leaves nothing to show.
+const restrictions = computed<FilterRestriction[]>(() => {
+  const list: FilterRestriction[] = []
+  if (filters.value.minScore > 0) {
+    list.push({
+      key: 'score',
+      label: `Qualität: ${scoreLabel(filters.value.minScore)}`,
+      clear: () => (filters.value.minScore = 0)
+    })
   }
-  filters.value.difficulty.sort()
+  if (filters.value.hasImage) {
+    list.push({
+      key: 'image',
+      label: 'Nur mit Bild',
+      clear: () => (filters.value.hasImage = false)
+    })
+  }
+  return [...list, ...tagRestrictions(), ...sourceRestriction()]
+})
+
+const isDefault = computed(() => JSON.stringify(filters.value) === JSON.stringify(freshDefaults()))
+
+const resetFilters = (): void => {
+  filters.value = freshDefaults()
 }
 
-/**
- * Require a tag, dropping any exclusion of it.
- *
- * A tag held on both lists would ask for recipes that carry it and do not, which
- * matches nothing, so the two selections are kept mutually exclusive.
- *
- * @param tagId - Tag to require
- */
-const addTag = (tagId: string) => {
-  removeExcludedTag(tagId)
-  if (!filters.value.tagIds.includes(tagId)) {
-    filters.value.tagIds.push(tagId)
-  }
-  // Clear search after adding
-  searchTags.value = ''
-}
+// Changes apply on their own: wait for a pause, then save and announce them once
+let lastEmitted = ''
+let applyTimer: ReturnType<typeof setTimeout> | undefined
 
-const removeTag = (tagId: string) => {
-  const index = filters.value.tagIds.indexOf(tagId)
-  if (index > -1) {
-    filters.value.tagIds.splice(index, 1)
-  }
-}
-
-/**
- * Rule a tag out, dropping any requirement of it.
- *
- * @param tagId - Tag no recommendation may carry
- */
-const excludeTag = (tagId: string) => {
-  removeTag(tagId)
-  if (!filters.value.excludeTagIds.includes(tagId)) {
-    filters.value.excludeTagIds.push(tagId)
-  }
-  // Clear search after adding
-  searchTags.value = ''
-}
-
-const removeExcludedTag = (tagId: string) => {
-  const index = filters.value.excludeTagIds.indexOf(tagId)
-  if (index > -1) {
-    filters.value.excludeTagIds.splice(index, 1)
-  }
-}
-
-const resetFilters = () => {
-  filters.value = {
-    ...defaultFilters,
-    difficulty: [...defaultFilters.difficulty], // Create a new array copy
-    tagIds: [...defaultFilters.tagIds], // Also copy tagIds array
-    excludeTagIds: [...defaultFilters.excludeTagIds],
-    sources: [...defaultFilters.sources]
-  }
-  applyFilters()
-}
-
-const applyFilters = () => {
-  // Save filters to localStorage
+const commitFilters = (): void => {
+  clearTimeout(applyTimer)
+  applyTimer = undefined
+  const serialized = JSON.stringify(filters.value)
+  if (serialized === lastEmitted) return
+  lastEmitted = serialized
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(filters.value))
+    localStorage.setItem(STORAGE_KEY, serialized)
   } catch (error) {
     console.warn('Failed to save filters to localStorage:', error)
   }
-
-  // Collapse the filter panel after applying
-  showFilters.value = false
-
-  emit('filters-changed', { ...filters.value })
+  emit('filters-changed', JSON.parse(serialized) as RecommendationFilters)
 }
 
-// Fetch available tags and sources on component mount
+watch(
+  filters,
+  () => {
+    clearTimeout(applyTimer)
+    applyTimer = setTimeout(commitFilters, APPLY_DELAY_MS)
+  },
+  { deep: true }
+)
+
+defineExpose({ restrictions })
+
 onMounted(async () => {
-  try {
-    const tagsResponse = await tagService.getTags()
-    availableTags.value = tagsResponse || []
-  } catch (error) {
-    console.warn('Failed to fetch tags:', error)
-  }
+  window.addEventListener('keydown', onKeydown)
 
-  try {
-    availableSources.value = await recipeService.getSources()
-  } catch (error) {
-    console.warn('Failed to fetch sources:', error)
-  }
+  const [tags, sources] = await Promise.allSettled([
+    tagService.getTags(),
+    recipeService.getSources()
+  ])
+  if (tags.status === 'fulfilled') availableTags.value = tags.value || []
+  else console.warn('Failed to fetch tags:', tags.reason)
+  if (sources.status === 'fulfilled') availableSources.value = sources.value
+  else console.warn('Failed to fetch sources:', sources.reason)
 
-  // Emit the initial filters after component is mounted and tags are loaded
-  // This ensures the parent gets the persisted filters for the initial load
-  emit('filters-changed', { ...filters.value })
+  // The parent waits for this first announcement to load the initial recommendations
+  commitFilters()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  // Keep a change made just before leaving the page
+  if (applyTimer) commitFilters()
+  if (showFilters.value) unpinHeader()
 })
 </script>
 
 <style scoped>
-.filter-section {
-  border-bottom: 1px solid var(--color-accent);
-  padding-bottom: 1rem;
+.no-scrollbar {
+  scrollbar-width: none;
 }
 
-.filter-section:last-of-type {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-/* Custom slider styling */
-.slider::-webkit-slider-thumb {
-  appearance: none;
-  width: 1rem;
-  height: 1rem;
-  background-color: var(--color-gold-light);
-  cursor: pointer;
-}
-
-.slider::-moz-range-thumb {
-  width: 1rem;
-  height: 1rem;
-  background-color: var(--color-gold-light);
-  cursor: pointer;
-  border: none;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 </style>

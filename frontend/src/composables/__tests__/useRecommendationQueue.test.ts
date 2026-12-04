@@ -11,12 +11,9 @@ const getRecommendations = vi.mocked(recipeService.getRecommendations)
 
 const filters: RecommendationFilters = {
   minScore: 0,
-  minVotes: 0,
-  maxVotes: null,
   hasImage: true,
   tagIds: [],
   excludeTagIds: [],
-  difficulty: [],
   sources: []
 }
 
@@ -171,5 +168,18 @@ describe('useRecommendationQueue', () => {
     expect(ids(queue.recommendations.value)).toEqual(ids(again))
     // The fallback page excludes nothing, so earlier recipes may come back
     expect(getRecommendations.mock.calls[2][2]?.excludeIds).toEqual([])
+  })
+
+  it('tells a failed request apart from an empty result', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    getRecommendations.mockRejectedValueOnce(new Error('offline')).mockReturnValue(respondWith([]))
+    const queue = useRecommendationQueue({ preloadImage: vi.fn() })
+
+    await queue.setFilters(filters)
+    expect(queue.failed.value).toBe(true)
+    expect(queue.recommendations.value).toEqual([])
+
+    await queue.setFilters(filters)
+    expect(queue.failed.value).toBe(false)
   })
 })

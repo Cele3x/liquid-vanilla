@@ -6,11 +6,20 @@
  */
 export interface RecommendationFilters {
   minScore: number
-  minVotes: number
-  maxVotes: number | null
   hasImage: boolean
   tagIds: string[]
   excludeTagIds: string[]
-  difficulty: number[]
   sources: string[]
+}
+
+/**
+ * One narrowing filter, as the filter bar and the empty state present it.
+ */
+export interface FilterRestriction {
+  /** Stable key for list rendering */
+  key: string
+  /** Short German label, e.g. "Top 20%" or "Ohne Fleisch" */
+  label: string
+  /** Lift this restriction alone */
+  clear: () => void
 }

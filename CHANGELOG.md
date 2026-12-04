@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.0] - 2026-08-08
 
 ### Added
-- **Tags can be excluded from recommendations**, not only required. Each tag in the
-  filter search offers "Nur mit" and "Ohne", and a recipe carrying an excluded tag is
-  never drawn. New `exclude_tag_ids` parameter on `GET /recipes/recommendations`
+- **Tags can be excluded from recommendations**, not only required. Tapping a tag in
+  the filter cycles it through "mit", "ohne" and neutral, and a recipe carrying an
+  excluded tag is never drawn. New `exclude_tag_ids` parameter on
+  `GET /recipes/recommendations`
 - **Tag cards on the home page show an illustration.** Every tag currently in use has
   one; a tag added later falls back to a plain tinted panel
 - **Recommendations refresh instantly.** The next batch, with its images, is prepared in
@@ -27,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tag usage counts are counted inside the database and reused for ten minutes
 
 ### Changed
+- **Redesigned the recommendation filter.** Changes apply immediately, with no
+  "Filter anwenden" button. A compact bar shows every filter in effect, the default
+  quality and image filters included, as a chip that lifts it. The panel is a narrow
+  popover on desktop and a bottom sheet on phones. Quality is chosen from presets,
+  and the most used tags are offered without searching. An empty page now says
+  whether nothing matched or loading failed, with a retry for the latter
+- **Removed the difficulty and minimum-votes filters** from the recommendation page;
+  saved values for them are ignored
+- **Better contrast on gold**: buttons and highlights use dark text instead of white,
+  and the recipe lock button is square like the rest of the interface
 - **BREAKING**: removed the recipe image storage system - the `/api/v1/images`
   endpoints, and the `cachedImagePath`, `cachedImageUrl` and `imageCachedAt` recipe
   fields. The service wrote its results under different names than the API read back,

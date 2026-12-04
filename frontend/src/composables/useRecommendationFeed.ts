@@ -27,6 +27,8 @@ export interface RecommendationFeed {
   items: Ref<RecommendationRecipe[]>
   loadingMore: Ref<boolean>
   exhausted: Ref<boolean>
+  /** The last request for more recipes failed, as opposed to finding nothing */
+  failed: Ref<boolean>
   setFilters: (filters: RecommendationFilters) => Promise<void>
   reset: () => Promise<void>
   loadMore: () => Promise<void>
@@ -52,6 +54,7 @@ export function useRecommendationFeed(options: RecommendationFeedOptions = {}): 
   const items = ref<RecommendationRecipe[]>([])
   const loadingMore = ref(false)
   const exhausted = ref(false)
+  const failed = ref(false)
 
   let filters: RecommendationFilters | null = null
   let generation = 0
@@ -84,6 +87,7 @@ export function useRecommendationFeed(options: RecommendationFeedOptions = {}): 
     })
       .then((batch) => {
         if (ownGeneration !== generation) return
+        failed.value = false
         const seen = new Set(known)
         const fresh = batch.filter((recipe) => !seen.has(recipe.id))
         if (fresh.length === 0) backendDry = true
@@ -91,7 +95,9 @@ export function useRecommendationFeed(options: RecommendationFeedOptions = {}): 
         preloadCardImages(fresh, preloadImage)
       })
       .catch((error: unknown) => {
-        if (!isCancelled(error)) console.warn('Error preparing recommendations:', error)
+        if (isCancelled(error)) return
+        console.warn('Error preparing recommendations:', error)
+        if (ownGeneration === generation) failed.value = true
       })
       .finally(() => {
         if (fillController === controller) {
@@ -131,6 +137,7 @@ export function useRecommendationFeed(options: RecommendationFeedOptions = {}): 
     backendDry = false
     items.value = []
     exhausted.value = false
+    failed.value = false
     loadingMore.value = false
     await loadMore()
   }
@@ -145,5 +152,5 @@ export function useRecommendationFeed(options: RecommendationFeedOptions = {}): 
     await restart()
   }
 
-  return { items, loadingMore, exhausted, setFilters, reset: restart, loadMore }
+  return { items, loadingMore, exhausted, failed, setFilters, reset: restart, loadMore }
 }

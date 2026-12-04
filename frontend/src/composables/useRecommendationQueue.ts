@@ -19,6 +19,8 @@ export interface RecommendationQueueOptions {
 export interface RecommendationQueue {
   recommendations: Ref<RecommendationRecipe[]>
   loading: Ref<boolean>
+  /** The last page request failed, as opposed to finding nothing */
+  failed: Ref<boolean>
   lockedRecipeIds: Ref<Set<string>>
   setFilters: (filters: RecommendationFilters) => Promise<void>
   refresh: () => Promise<void>
@@ -48,6 +50,7 @@ export function useRecommendationQueue(
 
   const recommendations = ref<RecommendationRecipe[]>([])
   const loading = ref(false)
+  const failed = ref(false)
   const lockedRecipeIds = ref<Set<string>>(new Set())
 
   let filters: RecommendationFilters | null = null
@@ -92,6 +95,7 @@ export function useRecommendationQueue(
     // Show placeholders for the free slots while the request runs
     recommendations.value = locked
     loading.value = true
+    failed.value = false
 
     const controller = new AbortController()
     pageController = controller
@@ -101,7 +105,9 @@ export function useRecommendationQueue(
       if (ownGeneration !== generation) return
       recommendations.value = [...locked, ...batch.slice(0, free)]
     } catch (error) {
-      if (!isCancelled(error)) console.error('Error fetching recommendations:', error)
+      if (isCancelled(error)) return
+      console.error('Error fetching recommendations:', error)
+      if (ownGeneration === generation) failed.value = true
     } finally {
       if (pageController === controller) {
         pageController = null
@@ -188,6 +194,7 @@ export function useRecommendationQueue(
   return {
     recommendations,
     loading,
+    failed,
     lockedRecipeIds,
     setFilters,
     refresh,

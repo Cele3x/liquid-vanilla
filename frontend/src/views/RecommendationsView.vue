@@ -33,10 +33,16 @@ const { lockedRecipeIds, toggleLock, isLocked } = queue
 
 let currentFilters: Filters | null = null
 
+// The filter bar knows whether any filter narrows the results; the empty state points to it
+const filterBar = ref<InstanceType<typeof RecommendationFilters> | null>(null)
+const hasRestrictions = computed(() => (filterBar.value?.restrictions.length ?? 0) > 0)
+
 const shownRecipes = computed(() =>
   isMobile.value ? feed.items.value : queue.recommendations.value
 )
 const loading = computed(() => (isMobile.value ? feed.loadingMore.value : queue.loading.value))
+// A failed request also leaves the page empty, but the filters are not to blame then
+const failed = computed(() => (isMobile.value ? feed.failed.value : queue.failed.value))
 
 const loadingPlaceholders = computed(() => {
   if (!loading.value) return 0
@@ -108,6 +114,8 @@ const refreshThreshold = 80
 // Pull-to-refresh functionality
 const handleTouchStart = (event: TouchEvent) => {
   if (!isMobile.value || window.scrollY > 0 || loading.value) return
+  // Scrolling the open filter sheet must not pull the page
+  if ((event.target as Element | null)?.closest?.('.recommendation-filters')) return
   startY.value = event.touches[0].clientY
   isPulling.value = true
 }
@@ -187,15 +195,9 @@ onUnmounted(() => {
       :style="{ transform: `translateY(${Math.min(pullDistance * 0.5, 40)}px)` }"
     >
       <div
-        class="bg-gold-light dark:bg-gold text-white px-4 py-2 flex items-center gap-2 shadow-lg"
+        class="bg-gold-light dark:bg-gold text-primary px-4 py-2 flex items-center gap-2 shadow-lg"
       >
-        <svg
-          class="w-4 h-4 animate-spin"
-          :class="{ 'text-white': pullDistance >= refreshThreshold }"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
+        <svg class="w-4 h-4 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -215,13 +217,17 @@ onUnmounted(() => {
 
     <!-- Filter Component -->
     <!-- Edge to edge on phones: cancel the page padding so the sticky bar spans the screen -->
-    <RecommendationFilters class="mb-8 -mx-4 md:mx-0" @filters-changed="onFiltersChanged" />
+    <RecommendationFilters
+      ref="filterBar"
+      class="mb-8 -mx-4 md:mx-0"
+      @filters-changed="onFiltersChanged"
+    />
 
     <div v-if="!isMobile" class="text-center mb-8">
       <button
         @click="fetchRecommendations"
         :disabled="loading || lockedRecipeIds.size >= RECOMMENDATION_SIZE"
-        class="bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover text-white font-montserrat font-medium py-3 px-6 transition-colors duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        class="bg-gold-light dark:bg-gold hover:bg-gold-hover-light dark:hover:bg-gold-hover text-primary font-montserrat font-medium py-3 px-6 transition-colors duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {{ loading ? 'Lädt...' : 'Neue Empfehlungen holen' }}
       </button>
@@ -244,11 +250,11 @@ onUnmounted(() => {
         <button
           v-if="!isMobile"
           @click="toggleLock(recipe.id)"
-          class="absolute top-3 right-3 z-10 p-3 rounded-full transition-all duration-200 hover:scale-110 cursor-pointer"
+          class="absolute top-3 right-3 z-10 p-3 transition-all duration-200 hover:scale-110 cursor-pointer"
           :class="
             isLocked(recipe.id)
-              ? 'bg-gold-light dark:bg-gold text-white shadow-lg hover:bg-gold-hover-light dark:hover:bg-gold-hover'
-              : 'bg-black bg-opacity-40 text-white hover:bg-opacity-70 hover:bg-gold-light dark:hover:bg-gold'
+              ? 'bg-gold-light dark:bg-gold text-primary shadow-lg hover:bg-gold-hover-light dark:hover:bg-gold-hover'
+              : 'bg-black/40 text-white hover:bg-gold-light dark:hover:bg-gold hover:text-primary'
           "
           :title="isLocked(recipe.id) ? 'Rezept entsperren' : 'Rezept sperren'"
         >
@@ -397,9 +403,24 @@ onUnmounted(() => {
       v-if="!loading && !shownRecipes.length && loadingPlaceholders === 0"
       class="text-center mt-8"
     >
-      <p class="text-dark dark:text-light text-lg">
-        Keine Empfehlungen gefunden. Versuche es später noch einmal!
-      </p>
+      <template v-if="failed">
+        <p class="text-dark dark:text-light text-lg mb-4">
+          Empfehlungen konnten nicht geladen werden.
+        </p>
+        <button
+          type="button"
+          class="h-9 px-5 text-sm font-montserrat font-medium bg-gold-light dark:bg-gold text-primary hover:bg-gold-hover-light dark:hover:bg-gold-hover transition-colors cursor-pointer"
+          @click="loadRecommendations"
+        >
+          Erneut versuchen
+        </button>
+      </template>
+      <template v-else>
+        <p class="text-dark dark:text-light text-lg">Keine Rezepte für diese Filter.</p>
+        <p v-if="hasRestrictions" class="text-sm text-secondary dark:text-accent mt-2">
+          Entferne oben einen Filter mit ×, um mehr Rezepte zu sehen.
+        </p>
+      </template>
     </div>
   </div>
 </template>

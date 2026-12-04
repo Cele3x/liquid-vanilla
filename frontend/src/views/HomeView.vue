@@ -96,7 +96,7 @@ const handleImageError = (tagId: string) => {
             <div
               v-for="tag in group.tags"
               :key="tag.id"
-              class="tag-item cursor-pointer bg-light dark:bg-secondary p-4 transition-all duration-200 hover:bg-gold-light dark:hover:bg-gold"
+              class="tag-item group cursor-pointer bg-light dark:bg-secondary p-4 transition-all duration-200 hover:bg-gold-light dark:hover:bg-gold"
               @click="handleTagClick(tag.id)"
             >
               <img
@@ -108,10 +108,14 @@ const handleImageError = (tagId: string) => {
                 @error="handleImageError(tag.id)"
               />
               <div v-else class="w-full h-24 mb-2 bg-secondary-light dark:bg-primary"></div>
-              <p class="text-center text-sm font-medium text-dark dark:text-light">
+              <p
+                class="text-center text-sm font-medium text-dark dark:text-light group-hover:text-primary"
+              >
                 {{ tag.name }}
               </p>
-              <p class="text-center text-xs text-gray-500 dark:text-gray-400 mt-1">
+              <p
+                class="text-center text-xs text-gray-500 dark:text-gray-400 group-hover:text-primary mt-1"
+              >
                 {{ formatNumber(tag.usage_count) }} Rezepte
               </p>
             </div>
