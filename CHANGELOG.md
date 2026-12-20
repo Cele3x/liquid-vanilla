@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated frontend dependencies to close all open Dependabot advisories (axios, vite,
   vitest, undici, follow-redirects, js-yaml, postcss-selector-parser, brace-expansion,
   glob, minimatch); `npm audit` reports no vulnerabilities
+- The backend listens on `127.0.0.1:8000` only; it was bound to all interfaces, so
+  other devices on the network could reach it without going through nginx
 
 ### Technical Details
 - Recommendations are faster to compute: the API reuses one database connection pool
