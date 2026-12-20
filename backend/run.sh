@@ -8,7 +8,7 @@ WORKERS=3
 WORKER_CLASS=uvicorn.workers.UvicornWorker
 VENV=$DIR/.venv/bin/activate
 #BIND=unix:$DIR/run/gunicorn.sock
-BIND=0.0.0.0:8000
+BIND=127.0.0.1:8000
 
 # Change to the project directory (not src directory)
 cd $DIR || exit
